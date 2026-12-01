@@ -18,6 +18,7 @@ const strip = (file) =>
 // "</script" inside inlined code would end the <script> element early.
 const inline = (code) => code.replace(/<\/script/gi, "<\\/script");
 const widget = inline(fs.readFileSync(path.join(ROOT, "public", "widget.js"), "utf8"));
+const runtime = inline(fs.readFileSync(path.join(ROOT, "scripts", "preview-runtime.js"), "utf8"));
 const engine = inline(`${strip("search.js")}\n${strip("demo-chat.js")}`);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -73,7 +74,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
     <span class="logo">חשמל דמו</span>
     <nav><span>מוצרים</span><span>אחריות</span><span>משלוחים והחזרות</span></nav>
   </header>
-  <p class="note">תצוגה מקדימה של ShopBot על חנות דמו פיקטיבית. הצ'אט פתוח בפינה: נסו את השאלות המוצעות או כתבו שאלה משלכם. כאן הבוט רץ במצב דמו (חיפוש בלי AI). עם מפתח Claude הוא מנהל שיחה חופשית ומסביר את ההמלצות.</p>
+  <p class="note">תצוגה מקדימה של ShopBot על חנות דמו פיקטיבית. הצ'אט פתוח בפינה: נסו את השאלות המוצעות או כתבו שאלה משלכם. הבוט מדבר עם Claude דרך החשבון שלך (בפעם הראשונה תתבקש לאשר), יכול להקריא את התשובות בקול, ובדפדפן Chrome אפשר גם לדבר אליו במיקרופון. אם Claude לא זמין, הוא עובר לחיפוש פשוט.</p>
   <h1>מוצרי חשמל לבית</h1>
   <p class="sub">${live.length} מוצרים · הקטלוג נאסף אוטומטית מהאתר על ידי הסורק של הבוט</p>
   <div class="cats" role="group" aria-label="קטגוריות">
@@ -103,17 +104,7 @@ const CATALOG = ${JSON.stringify(catalog).replace(/</g, "\\u003c")};
 // Product links point at the demo store, which does not exist online.
 CATALOG.products.forEach(function (p) { p.url = "#"; });
 CATALOG.infoPages.forEach(function (p) { p.url = "#"; });
-window.ShopBotConfig = {
-  client: "demo",
-  title: "העוזר של חשמל דמו",
-  open: true,
-  suggestions: ["מכונת כביסה עד 2500", "טלוויזיה 55 אינץ'", "המזגן הכי זול", "מה האחריות על טלוויזיה?", "כמה עולה משלוח?"],
-  local: function (messages) {
-    var r = chatDemo(CATALOG, messages);
-    r.text = r.text.replace(/\\n*לפרטים המלאים: #/, "");
-    return r;
-  },
-};
+${runtime}
 })();
 </script>
 <script>

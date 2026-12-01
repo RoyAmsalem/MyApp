@@ -43,12 +43,19 @@
     "<style>" +
     ":host{all:initial}" +
     "*{box-sizing:border-box;font-family:Assistant,Rubik,Arial,sans-serif}" +
+    "[hidden]{display:none!important}" +
     ".btn{position:fixed;bottom:20px;" + SIDE + ":20px;width:60px;height:60px;border-radius:50%;border:0;background:" + COLOR + ";color:#fff;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center}" +
     ".btn svg{width:28px;height:28px}" +
     ".panel{position:fixed;bottom:92px;" + SIDE + ":20px;width:380px;max-width:calc(100vw - 32px);height:560px;max-height:calc(100vh - 120px);background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:none;flex-direction:column;overflow:hidden;direction:rtl}" +
     ".panel.open{display:flex}" +
     ".head{background:" + COLOR + ";color:#fff;padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}" +
     ".head button{background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1}" +
+    ".head .tools{display:flex;gap:6px;align-items:center}" +
+    ".head .spk{font-size:13px;border:1px solid rgba(255,255,255,.6);border-radius:14px;padding:3px 10px;font-weight:600}" +
+    ".head .spk[aria-pressed=false]{opacity:.65}" +
+    ".mic{border:1px solid #d0d5db;background:#fff;border-radius:50%;width:42px;height:42px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#444;flex-shrink:0}" +
+    ".mic.on{background:#e5484d;border-color:#e5484d;color:#fff}" +
+    ".mic svg{width:20px;height:20px}" +
     ".msgs{flex:1;overflow-y:auto;padding:12px;background:#f5f7fa;display:flex;flex-direction:column;gap:8px}" +
     ".m{max-width:85%;padding:9px 12px;border-radius:14px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;color:#1a1a1a}" +
     ".u{align-self:flex-start;background:" + COLOR + ";color:#fff;border-bottom-right-radius:4px}" +
@@ -72,9 +79,9 @@
     "</style>" +
     '<button class="btn" aria-label="פתח צ\'אט"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.4 1.1 4.6 3 6.2L4 22l4.6-2.3c1.1.3 2.2.5 3.4.5 5.5 0 10-3.9 10-8.6S17.5 3 12 3z"/></svg></button>' +
     '<div class="panel" role="dialog" aria-label="' + TITLE + '">' +
-    '<div class="head"><span>' + TITLE + '</span><button class="x" aria-label="סגור">×</button></div>' +
+    '<div class="head"><span>' + TITLE + '</span><span class="tools"><button class="spk" type="button" aria-pressed="true" hidden>🔊 קול</button><button class="x" aria-label="סגור">×</button></span></div>' +
     '<div class="msgs"></div>' +
-    '<form><input placeholder="כתבו כאן מה אתם מחפשים..." maxlength="500" /><button type="submit">שלח</button></form>' +
+    '<form><button class="mic" type="button" aria-label="דברו במקום להקליד" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2z"/></svg></button><input placeholder="כתבו כאן מה אתם מחפשים..." maxlength="500" /><button type="submit">שלח</button></form>' +
     '<div class="foot">התשובות נוצרות אוטומטית ועשויות להכיל טעויות</div>' +
     "</div>";
 
@@ -156,7 +163,45 @@
     panel.classList.toggle("open");
     if (panel.classList.contains("open")) input.focus();
   };
-  $(".x").onclick = function () { panel.classList.remove("open"); };
+  $(".x").onclick = function () { panel.classList.remove("open"); if (VOICE) VOICE.stopSpeaking(); };
+
+  // Optional voice: cfg.voice = { available: Promise<{speak, listen}>, speak(text), stopSpeaking(),
+  // listen({onPartial, onFinal, onEnd}) -> Promise, stopListening() }.
+  var VOICE = cfg.voice || null;
+  var speakOn = true;
+  var spk = $(".spk"), mic = $(".mic"), listening = false;
+  if (VOICE && VOICE.available) {
+    VOICE.available.then(function (av) {
+      if (av && av.speak) spk.hidden = false;
+      if (av && av.listen) mic.hidden = false;
+    });
+  }
+  spk.onclick = function () {
+    speakOn = !speakOn;
+    spk.setAttribute("aria-pressed", String(speakOn));
+    spk.textContent = speakOn ? "🔊 קול" : "🔇 קול";
+    if (!speakOn) VOICE.stopSpeaking();
+  };
+  mic.onclick = function () {
+    if (listening) { VOICE.stopListening(); return; }
+    VOICE.stopSpeaking();
+    var base = input.value ? input.value + " " : "";
+    listening = true;
+    mic.classList.add("on");
+    VOICE.listen({
+      onPartial: function (t) { input.value = base + t; },
+      onFinal: function (t) { base = base + t + " "; input.value = base; },
+      onEnd: function () {
+        listening = false;
+        mic.classList.remove("on");
+        if (input.value.trim()) form.requestSubmit ? form.requestSubmit() : form.onsubmit(new Event("submit"));
+      },
+    }).catch(function () {
+      listening = false;
+      mic.classList.remove("on");
+      mic.hidden = true;
+    });
+  };
 
   form.onsubmit = function (e) {
     e.preventDefault();
@@ -193,6 +238,7 @@
         history.push({ role: "assistant", content: reply, products: data.products || [] });
         persist();
         addMsg("assistant", reply);
+        if (VOICE && speakOn && !spk.hidden && data.text) VOICE.speak(data.text);
         addCards(data.products);
       })
       .catch(function () {

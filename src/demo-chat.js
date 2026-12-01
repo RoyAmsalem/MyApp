@@ -10,6 +10,17 @@ function parseNumber(s) {
 
 export function chatDemo(catalog, history) {
   const q = [...history].reverse().find((m) => m.role === "user")?.content || "";
+  const cats = [...new Set((catalog?.products || []).filter((p) => p.available !== false).map((p) => p.category).filter(Boolean))];
+  const t = q.trim().replace(/[!?.,]+$/g, "");
+  if (/^(שלום|היי|הי|הלו|בוקר טוב|ערב טוב|מה נשמע|מה קורה|אהלן|hi|hello)(?=$|\s)/i.test(t) && t.split(/\s+/).length <= 4) {
+    return { text: `שלום! 😊 אני כאן כדי לעזור למצוא את המוצר המתאים. מה מחפשים היום?${cats.length ? ` יש לנו ${cats.join(", ")}.` : ""}`, products: [], mode: "demo" };
+  }
+  if (/^(תודה|תודה רבה|מעולה|סבבה|אחלה|thanks)/i.test(t)) {
+    return { text: "בשמחה! אם צריך עוד משהו, אני כאן.", products: [], mode: "demo" };
+  }
+  if (/^(חפש|תחפש|תמצא|עזרה|תעזור|מה יש|מה אתם מוכרים)/.test(t) && tokenize(t).length <= 2) {
+    return { text: `בשמחה! איזה מוצר מעניין אותך?${cats.length ? ` לדוגמה: ${cats.join(", ")}.` : ""} אפשר להוסיף גם תקציב, למשל "מכונת כביסה עד 2500".`, products: [], mode: "demo" };
+  }
   if (INFO_Q.test(q)) {
     const pages = searchInfo(catalog, q, 1);
     if (pages.length) {
