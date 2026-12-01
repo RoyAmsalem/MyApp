@@ -267,6 +267,11 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
     }
   }
 
+  // A failed crawl (site down, blocked) must not mark the whole catalog as removed.
+  if (pagesFetched === 0 || (products.size === 0 && loadCatalog(clientId)?.products?.length)) {
+    throw new Error(`crawl of ${client.baseUrl} returned no products; keeping previous catalog`);
+  }
+
   // Merge with previous crawl: keep history, detect changes.
   const prev = loadCatalog(clientId);
   const prevById = new Map((prev?.products || []).map((p) => [p.id, p]));

@@ -17,6 +17,7 @@
 npm install
 npm run demo-store      # יוצר חנות דמו פיקטיבית לבדיקה
 npm start               # http://localhost:3000/demo-store/
+npm run preview         # preview.html: דף אחד שרץ בלי שרת (מצב דמו)
 ```
 בהפעלה הראשונה השרת סורק אוטומטית לקוחות שעדיין אין להם קטלוג.
 

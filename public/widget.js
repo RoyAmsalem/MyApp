@@ -7,15 +7,20 @@
   if (window.__shopbotLoaded) return;
   window.__shopbotLoaded = true;
 
+  // Config comes from the <script data-*> attributes, or from window.ShopBotConfig
+  // (used by the offline preview, where `local` answers instead of the server).
+  var cfg = window.ShopBotConfig || {};
   var script = document.currentScript || document.querySelector('script[src*="widget.js"][data-client]');
-  if (!script) return;
-  var API = new URL(script.src).origin;
-  var CLIENT = script.getAttribute("data-client");
-  var COLOR = script.getAttribute("data-color") || "#0a66c2";
-  var SIDE = script.getAttribute("data-position") === "right" ? "right" : "left";
-  var TITLE = script.getAttribute("data-title") || "עוזר קניות חכם";
+  if (!script && !cfg.client) return;
+  var attr = function (name) { return script && script.getAttribute ? script.getAttribute("data-" + name) : null; };
+  var API = script && script.src ? new URL(script.src).origin : "";
+  var CLIENT = cfg.client || attr("client");
+  var LOCAL = typeof cfg.local === "function" ? cfg.local : null;
+  var COLOR = cfg.color || attr("color") || "#0a66c2";
+  var SIDE = (cfg.position || attr("position")) === "right" ? "right" : "left";
+  var TITLE = cfg.title || attr("title") || "עוזר קניות חכם";
   var GREETING =
-    script.getAttribute("data-greeting") ||
+    cfg.greeting || attr("greeting") ||
     "היי! 👋 אני כאן כדי לעזור לך למצוא את המוצר המתאים. מה מחפשים היום?";
   var STORE_KEY = "shopbot:" + CLIENT;
 
@@ -61,6 +66,8 @@
     "input:focus{border-color:" + COLOR + "}" +
     "form button{border:0;background:" + COLOR + ";color:#fff;border-radius:22px;padding:0 16px;font-size:15px;cursor:pointer}" +
     "form button:disabled{opacity:.5}" +
+    ".sugg{display:flex;flex-wrap:wrap;gap:6px;align-self:flex-end}" +
+    ".sugg button{border:1px solid " + COLOR + ";color:" + COLOR + ";background:#fff;border-radius:16px;padding:5px 11px;font-size:13px;cursor:pointer}" +
     ".foot{font-size:11px;color:#999;text-align:center;padding:0 0 6px;background:#fff}" +
     "</style>" +
     '<button class="btn" aria-label="פתח צ\'אט"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.4 1.1 4.6 3 6.2L4 22l4.6-2.3c1.1.3 2.2.5 3.4.5 5.5 0 10-3.9 10-8.6S17.5 3 12 3z"/></svg></button>' +
@@ -131,6 +138,18 @@
       addMsg(m.role, m.content);
       if (m.products) addCards(m.products);
     });
+    if (!history.length && cfg.suggestions && cfg.suggestions.length) {
+      var box = document.createElement("div");
+      box.className = "sugg";
+      cfg.suggestions.forEach(function (q) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = q;
+        b.onclick = function () { box.remove(); input.value = q; form.requestSubmit ? form.requestSubmit() : form.onsubmit(new Event("submit")); };
+        box.appendChild(b);
+      });
+      msgs.appendChild(box);
+    }
   }
 
   $(".btn").onclick = function () {
@@ -154,20 +173,20 @@
     msgs.appendChild(typing);
     msgs.scrollTop = msgs.scrollHeight;
 
-    fetch(API + "/api/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        client: CLIENT,
-        messages: history.map(function (m) {
-          // Send product names along so follow-up questions keep context.
-          var c = m.content;
-          if (m.products && m.products.length) c += "\n(מוצרים שהוצגו: " + m.products.map(function (p) { return p.name; }).join(", ") + ")";
-          return { role: m.role, content: c };
-        }),
-      }),
-    })
-      .then(function (r) { return r.json(); })
+    var outgoing = history.map(function (m) {
+      // Send product names along so follow-up questions keep context.
+      var c = m.content;
+      if (m.products && m.products.length) c += "\n(מוצרים שהוצגו: " + m.products.map(function (p) { return p.name; }).join(", ") + ")";
+      return { role: m.role, content: c };
+    });
+    var request = LOCAL
+      ? new Promise(function (resolve) { setTimeout(function () { resolve(LOCAL(outgoing)); }, 450); })
+      : fetch(API + "/api/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client: CLIENT, messages: outgoing }),
+        }).then(function (r) { return r.json(); });
+    request
       .then(function (data) {
         typing.remove();
         var reply = data.text || data.error || "שגיאה, נסו שוב";
@@ -185,4 +204,5 @@
   };
 
   render();
+  if (cfg.open) panel.classList.add("open");
 })();
