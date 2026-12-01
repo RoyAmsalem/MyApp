@@ -25,7 +25,7 @@ function wrap(rel) {
 }
 
 const js = `"use strict";\nconst __M = {};\n${MODULES.map(wrap).join("\n\n")}\n__M.store.boot();\n__M.assistant.mount();\n`;
-const css = fs.readFileSync(path.join(HERE, "app.css"), "utf8");
+const css = fs.readFileSync(path.join(HERE, "app.css"), "utf8") + "\n" + fs.readFileSync(path.join(HERE, "assistant.css"), "utf8");
 const shell = fs.readFileSync(path.join(HERE, "shell.html"), "utf8");
 const html = shell.replace("/*CSS*/", () => css).replace("/*JS*/", () => js.replace(/<\/script/gi, "<\\/script"));
 fs.mkdirSync(path.dirname(out), { recursive: true });

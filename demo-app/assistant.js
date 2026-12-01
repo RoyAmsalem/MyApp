@@ -6,7 +6,7 @@ import { PRODUCTS, STORE, CATEGORIES } from "./catalog.js";
 import { productArt } from "./art.js";
 import * as T from "./tools.js";
 import { askAI, offline, WIZARD, wizardResult, aiState, getSample } from "./brain.js";
-import { avatarSrc, money } from "./store.js";
+import { orb, money } from "./store.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const short = (p) => p.name.split(" – ")[0];
@@ -44,9 +44,9 @@ function productCards(ids) {
   const ps = ids.map(T.byId).filter(Boolean);
   if (!ps.length) return null;
   const node = h(`<div class="n-cards" role="list"></div>`);
-  ps.forEach((p) => {
+  ps.forEach((p, idx) => {
     const sale = p.oldPrice ? Math.round((1 - p.price / p.oldPrice) * 100) : 0;
-    const c = h(`<div class="n-card" role="listitem">
+    const c = h(`<div class="n-card${idx === 0 && ps.length > 1 ? " top" : ""}" role="listitem">
       <a href="#p-${p.slug}" class="n-img"><img src="${productArt(p)}" alt="">${sale ? `<span>-${sale}%</span>` : ""}</a>
       <a href="#p-${p.slug}" class="n-name">${esc(short(p))}</a>
       <div class="n-meta"><span class="n-star">★ ${p.rating}</span>${p.online ? `<span class="ok">במלאי</span>` : `<span class="warn">באיסוף</span>`}</div>
@@ -62,8 +62,8 @@ function compareBlock(ids) {
   if (c.products.length < 2) return null;
   const rows = Object.entries(c.specs).filter(([, v]) => new Set(v).size > 1).slice(0, 7);
   const node = h(`<div class="n-cmp"><div class="n-cmp-scroll"><table><thead><tr><th></th>${c.products.map((p) => `<th><a href="#p-${T.byId(p.id).slug}">${esc(short(T.byId(p.id)))}</a></th>`).join("")}</tr></thead><tbody>
-    <tr><th>מחיר</th>${c.products.map((p) => `<td><b>${money(p.price)}</b></td>`).join("")}</tr>
-    <tr><th>דירוג</th>${c.products.map((p) => `<td>★ ${p.rating}</td>`).join("")}</tr>
+    <tr><th>מחיר</th>${c.products.map((p) => `<td class="${p.price === Math.min(...c.products.map((x) => x.price)) ? "win" : ""}"><b>${money(p.price)}</b></td>`).join("")}</tr>
+    <tr><th>דירוג</th>${c.products.map((p) => `<td class="${p.rating === Math.max(...c.products.map((x) => x.rating)) ? "win" : ""}">★ ${p.rating}</td>`).join("")}</tr>
     <tr><th>אחריות</th>${c.products.map((p) => `<td>${esc(p.warranty)}</td>`).join("")}</tr>
     ${c.products.some((p) => p.energy_cost_year) ? `<tr><th>חשמל/שנה</th>${c.products.map((p) => `<td>${p.energy_cost_year ? money(p.energy_cost_year) : "—"}</td>`).join("")}</tr>` : ""}
     ${rows.map(([k, v]) => `<tr><th>${esc(k)}</th>${v.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
@@ -111,7 +111,8 @@ function wizardBlock(state = { step: "start", answers: {} }) {
     }
     const total = state.cat ? WIZARD[state.cat].length : 3;
     const idx = state.step === "start" ? 0 : Number(state.step) + 1;
-    node.appendChild(h(`<div class="n-wiz-q"><span class="n-wiz-step">${idx + 1}/${total + 1}</span>${esc(q)}</div>`));
+    node.appendChild(h(`<div class="n-wiz-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total + 1}" aria-valuenow="${idx}"><i style="--p:${((idx + 0.5) / (total + 1)) * 100}%"></i></div>`));
+    node.appendChild(h(`<div class="n-wiz-q">${esc(q)}</div>`));
     const row = h(`<div class="n-chips"></div>`);
     opts.forEach(([label, val]) => {
       const b = h(`<button class="n-chip">${esc(label)}</button>`);
@@ -149,7 +150,7 @@ function addUser(text, img) {
   scrollDown();
 }
 function addBot(ans, { restore } = {}) {
-  const m = h(`<div class="n-msg b"><img class="n-av" src="${avatarSrc()}" alt=""><div class="n-col"><div class="n-bubble"></div></div></div>`);
+  const m = h(`<div class="n-msg b">${orb("sm")}<div class="n-col"><div class="n-bubble"></div></div></div>`);
   const col = m.querySelector(".n-col");
   m.querySelector(".n-bubble").innerHTML = rich(ans.text || "");
   if (!ans.text) m.querySelector(".n-bubble").remove();
@@ -174,7 +175,7 @@ function addBot(ans, { restore } = {}) {
 function scrollDown() { requestAnimationFrame(() => (el.log.scrollTop = el.log.scrollHeight)); }
 
 function typing() {
-  const t = h(`<div class="n-msg b n-typing"><img class="n-av" src="${avatarSrc()}" alt=""><div class="n-bubble"><span class="dots"><i></i><i></i><i></i></span><small>${aiState === "off" ? "מחפשת בקטלוג…" : "נוי חושבת…"}</small></div></div>`);
+  const t = h(`<div class="n-msg b n-typing">${orb("sm")}<div class="n-bubble"><span class="dots"><i></i><i></i><i></i></span><small>${aiState === "off" ? "מחפשת בקטלוג…" : "נוי חושבת…"}</small></div></div>`);
   el.log.appendChild(t);
   scrollDown();
   return t;
@@ -204,7 +205,7 @@ async function send(text, { image } = {}) {
     images: image ? [image.blob] : undefined,
     onText: (partial) => {
       if (!partial) return;
-      if (!streamEl) { tip.remove(); streamEl = h(`<div class="n-msg b n-stream"><img class="n-av" src="${avatarSrc()}" alt=""><div class="n-bubble"></div></div>`); el.log.appendChild(streamEl); }
+      if (!streamEl) { tip.remove(); streamEl = h(`<div class="n-msg b n-stream">${orb("sm")}<div class="n-bubble"></div></div>`); el.log.appendChild(streamEl); }
       streamEl.querySelector(".n-bubble").innerHTML = rich(partial);
       scrollDown();
     },
@@ -224,15 +225,35 @@ async function send(text, { image } = {}) {
   setBusy(false);
   ctl = null;
 }
+function mood(m, ms) {
+  el.root.classList.remove("thinking", "speaking", "listening", "happy");
+  if (m) el.root.classList.add(m);
+  if (ms) setTimeout(() => el.root.classList.remove(m), ms);
+}
+function burst(from) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = from.getBoundingClientRect();
+  const colors = ["#14b8a6", "#6366f1", "#ec4899", "#f59e0b"];
+  for (let i = 0; i < 14; i++) {
+    const d = document.createElement("i");
+    d.className = "n-burst";
+    const a = (Math.PI * 2 * i) / 14;
+    d.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;background:${colors[i % 4]};--dx:${Math.cos(a) * (40 + Math.random() * 30)}px;--dy:${Math.sin(a) * (40 + Math.random() * 30) - 20}px`;
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 900);
+  }
+}
 function setBusy(b) {
+  mood(b ? "thinking" : null);
   el.send.hidden = b;
   el.stop.hidden = !b;
   el.input.setAttribute("aria-busy", String(b));
 }
 function speak(text) {
   if (!tts) return;
+  mood("speaking");
   const clean = text.replace(/https?:\/\/\S+/g, "").replace(/[*_#⇄]/g, "").replace(/₪/g, " שקלים").slice(0, 1800);
-  tts.speak(clean, { language: "he" }).catch(() => {});
+  tts.speak(clean, { language: "he" }).catch(() => {}).finally(() => el.root.classList.remove("speaking"));
 }
 
 // ---------------- panel ----------------
@@ -275,7 +296,8 @@ function updateContextChip() {
     el.ctx.innerHTML = `<img src="${productArt(p)}" alt=""><span>שואלים על: <b>${esc(short(p))}</b></span><button data-n="ctx-x" aria-label="שאלה כללית">×</button>`;
   }
   // Welcome tiles adapt to the page.
-  el.tiles.innerHTML = tilesFor(c).map(([icon, label, q]) => `<button class="n-tile" data-n="ask" data-q="${esc(q)}"><span>${icon}</span>${esc(label)}</button>`).join("");
+  const tints = [["#14b8a6", "#6366f1"], ["#6366f1", "#ec4899"], ["#f59e0b", "#ec4899"], ["#14b8a6", "#f59e0b"], ["#6366f1", "#14b8a6"], ["#ec4899", "#6366f1"]];
+  el.tiles.innerHTML = tilesFor(c).map(([icon, label, q], i) => `<button class="n-tile" data-n="ask" data-q="${esc(q)}" style="--c1:${tints[i][0]};--c2:${tints[i][1]}"><span class="ti">${icon}</span>${esc(label)}</button>`).join("");
 }
 function tilesFor(c) {
   if (c.page === "product") return [["📏", "האם זה מתאים לי?", "האם המוצר הזה מתאים לי? מה כדאי לבדוק?"], ["⚡", "כמה עולה בחשמל?", "כמה המוצר הזה עולה בחשמל בשנה?"], ["🚚", "מתי יגיע?", "מתי זה יגיע אליי?"], ["⇄", "השוואה לחלופה", "השווי לחלופה הכי קרובה"], ["🎁", "יש מבצע?", "יש מבצע חבילה על המוצר?"], ["🧑‍💼", "נציג אנושי", "אני רוצה לדבר עם נציג"]];
@@ -308,6 +330,8 @@ function scheduleTeaser() {
   teaserTimer = setTimeout(() => {
     if (!el.panel.hidden) return;
     el.teaser.querySelector(".t-text").textContent = msg[0];
+    el.teaser.querySelector(".t-cta").textContent = msg[1] + " ←";
+    el.launcher.classList.add("peek");
     el.teaser.dataset.q = msg[1];
     el.teaser.hidden = false;
     el.launcher.classList.add("ping");
@@ -315,7 +339,7 @@ function scheduleTeaser() {
     window.Store.track("teaser", { page: c.page });
   }, p ? 9000 : 14000);
 }
-function hideTeaser() { if (el.teaser) el.teaser.hidden = true; el.launcher?.classList.remove("ping"); }
+function hideTeaser() { if (el.teaser) el.teaser.hidden = true; el.launcher?.classList.remove("ping", "peek"); }
 
 // ---------------- events ----------------
 function onPanelClick(e) {
@@ -327,12 +351,12 @@ function onPanelClick(e) {
   }
   if (!b) return;
   const n = b.dataset.n, id = b.dataset.id;
-  if (n === "add") { window.Store.addToCart(id, { source: "chat" }); b.textContent = "✓ בסל"; b.disabled = true; updateCartBar(); }
+  if (n === "add") { window.Store.addToCart(id, { source: "chat" }); b.textContent = "✓ בסל"; b.classList.add("done"); b.disabled = true; updateCartBar(); burst(b); mood("happy", 1600); }
   else if (n === "more") { const p = T.byId(id); send(`ספרי לי עוד על ${short(p)} – למה הוא מתאים ומה החסרונות?`); }
   else if (n === "cmp") { window.Store.compareAdd(id); b.textContent = "✓"; const cmp = window.Store.context().compare; if (cmp.length >= 2) window.Store.toast(`${cmp.length} מוצרים בהשוואה`, { action: "להשוואה", onAction: () => window.Store.go("compare") }); }
   else if (n === "full-compare") { b.dataset.ids.split(",").forEach((x) => window.Store.compareAdd(x)); window.Store.go("compare"); if (window.innerWidth < 640) close(); }
   else if (n === "ask") send(b.dataset.q);
-  else if (n === "fb") { b.parentElement.querySelectorAll("[data-n=fb]").forEach((x) => x.classList.toggle("on", x === b)); window.Store.track("feedback", { v: b.dataset.v }); if (b.dataset.v === "down") el.log.appendChild(quickChips(["לדבר עם נציג", "לנסח אחרת"])); scrollDown(); }
+  else if (n === "fb") { b.parentElement.querySelectorAll("[data-n=fb]").forEach((x) => x.classList.toggle("on", x === b)); window.Store.track("feedback", { v: b.dataset.v }); if (b.dataset.v === "down") el.log.appendChild(quickChips(["תציעי משהו אחר", "לדבר עם נציג"])); scrollDown(); }
   else if (n === "speak") { if (tts) speak(b.parentElement.dataset.text || ""); }
   else if (n === "copyans" || n === "copy") { const t = b.dataset.text || b.parentElement.dataset.text || ""; navigator.clipboard?.writeText(t).then(() => window.Store.toast("הועתק"), () => window.Store.toast("לא הצלחתי להעתיק")); }
   else if (n === "open-cart") window.Store.openCart();
@@ -379,6 +403,7 @@ function setupMic() {
     offs.push(dict.onFinal(({ text }) => { base += text + " "; el.input.value = base; autosize(); }));
     offs.push(dict.onState(({ state }) => {
       el.mic.classList.toggle("on", state === "listening" || state === "starting");
+      el.root.classList.toggle("listening", state === "listening" || state === "starting");
       if (state === "idle") { offs.forEach((f) => f()); offs = []; if (el.input.value.trim()) submit(); }
     }));
     dict.start({ language: "he" }).catch((err) => { el.mic.classList.remove("on"); if (err?.code === "not_granted") el.mic.hidden = true; });
@@ -387,11 +412,11 @@ function setupMic() {
 
 export function mount() {
   const root = h(`<div id="noy" dir="rtl">
-    <div class="n-teaser" hidden role="status"><button class="t-x" aria-label="סגירה">×</button><button class="t-body"><img src="${avatarSrc()}" alt=""><span class="t-text"></span></button></div>
-    <button class="n-launch" aria-expanded="false" aria-controls="noy-panel"><img src="${avatarSrc()}" alt=""><span class="n-launch-l"><b>צריכים עזרה?</b><small>נוי, עוזרת קניות AI</small></span><i class="n-dot"></i></button>
+    <div class="n-teaser" hidden role="status"><button class="t-x" aria-label="סגירת ההודעה">×</button><button class="t-body"><span class="t-who">נוי · עוזרת קניות AI</span><span class="t-text"></span><span class="t-cta"></span></button></div>
+    <button class="n-launch" aria-expanded="false" aria-controls="noy-panel" aria-label="פתיחת צ'אט עם נוי, עוזרת הקניות"><span class="n-launch-l"><b>צריכים עזרה?</b><small>נוי, עוזרת קניות AI</small></span><span class="n-halo"></span>${orb()}<i class="n-dot"></i></button>
     <section id="noy-panel" class="n-panel" hidden role="dialog" aria-label="צ'אט עם נוי, עוזרת הקניות">
       <header class="n-head">
-        <img src="${avatarSrc()}" alt="" class="n-head-av"><div class="n-head-t"><b>נוי · עוזרת קניות</b><small class="n-status">עונה תוך שניות</small></div>
+        ${orb()}<div class="n-head-t"><b>נוי · עוזרת קניות</b><small class="n-status">עונה תוך שניות</small></div>
         <button class="n-ic" data-x="voice" aria-pressed="false" aria-label="הקראת תשובות בקול" hidden>🔊</button>
         <button class="n-ic" data-x="new" aria-label="שיחה חדשה" title="שיחה חדשה">↻</button>
         <button class="n-ic" data-x="expand" aria-label="הגדלה" title="הגדלה">⤢</button>
@@ -400,7 +425,7 @@ export function mount() {
       <div class="n-cartbar" hidden></div>
       <div class="n-log" aria-live="polite">
         <div class="n-welcome">
-          <div class="n-hello"><img src="${avatarSrc()}" alt=""><div><b>היי, אני נוי 👋</b><p>עוזרת הקניות של ${esc(STORE.name)}. אני מכירה כל מוצר בחנות: מפרטים, מלאי, מחירים, אחריות ומשלוחים. שאלו אותי כל דבר, אפשר גם בערבית, רוסית או אנגלית.</p></div></div>
+          <div class="n-hero">${orb()}<h3>היי, אני נוי</h3><p>אני מכירה כל מוצר ב${esc(STORE.name)}: מידות, מלאי, מחירים, אחריות ומשלוחים. שאלו אותי כל דבר.</p><div class="n-langs"><span>עברית</span><span>العربية</span><span>Русский</span><span>English</span></div></div>
           <div class="n-tiles"></div>
           <p class="n-disclaimer">נוי היא עוזרת AI. המחירים והמלאי נלקחים מהקטלוג; לפני רכישה כדאי לוודא בדף המוצר.</p>
         </div>
@@ -415,6 +440,7 @@ export function mount() {
         <button type="submit" class="n-send" aria-label="שליחה"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3 20.5 21 12 3 3.5 3 10l12 2-12 2z" transform="scale(-1 1) translate(-24 0)"/></svg></button>
         <button type="button" class="n-stop" aria-label="עצירה" hidden>■</button>
       </form>
+      <div class="n-foot">Enter לשליחה · Shift+Enter לשורה חדשה · Esc לסגירה</div>
     </section>
   </div>`);
   document.body.appendChild(root);
@@ -450,6 +476,25 @@ export function mount() {
   };
   setupMic();
   setupCapabilities();
+  // Rotating hint under "צריכים עזרה?"
+  const hints = ["נוי, עוזרת קניות AI", "איזה מזגן מתאים לי?", "משווה דגמים בשבילכם", "בודקת אם זה נכנס לנישה", "אפשר גם לדבר איתי 🎙️"];
+  let hi = 0;
+  const sub = el.launcher.querySelector("small");
+  setInterval(() => { if (!el.panel.hidden || document.hidden) return; hi = (hi + 1) % hints.length; sub.textContent = hints[hi]; sub.classList.remove("swap"); void sub.offsetWidth; sub.classList.add("swap"); }, 3200);
+  // Eyes follow the pointer.
+  let raf = 0;
+  window.addEventListener("pointermove", (e) => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const r = el.launcher.getBoundingClientRect();
+      const ref = el.panel.hidden ? r : el.panel.getBoundingClientRect();
+      const cx = ref.left + ref.width / 2, cy = ref.top + 40;
+      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 400)), dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 400));
+      el.root.style.setProperty("--ex", (dx * 3).toFixed(1) + "px");
+      el.root.style.setProperty("--ey", (dy * 2.5).toFixed(1) + "px");
+    });
+  }, { passive: true });
   updateContextChip();
 
   // restore previous conversation in this tab

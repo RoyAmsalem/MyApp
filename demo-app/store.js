@@ -148,7 +148,7 @@ function viewHome() {
   <section class="ai-band">
     <div><span class="eyebrow">חדש · עוזרת קניות חכמה</span><h2>שואלים בעברית, מקבלים תשובה מדויקת</h2>
     <p>איזה מזגן מתאים לחדר של 20 מ"ר? כמה המקרר הזה עולה בחשמל בשנה? המכונה נכנסת לנישה של 60 ס"מ? נוי בודקת בקטלוג ועונה בשניות, ואפשר גם לדבר איתה.</p></div>
-    <div class="ai-chips">${["איזה מזגן לחדר של 20 מ\"ר?", "טלוויזיה למרחק 3 מטר", "מקרר עם מצב שבת עד 4,000", "מה ההבדל בין OLED ל-QLED?"].map((q) => `<button class="chip" data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+    ${orb()}<div class="ai-chips">${["איזה מזגן לחדר של 20 מ\"ר?", "טלוויזיה למרחק 3 מטר", "מקרר עם מצב שבת עד 4,000", "מה ההבדל בין OLED ל-QLED?"].map((q) => `<button class="chip" data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>
   </section>
   <section><div class="sec-head"><h2>מבצעים חמים</h2><a href="#deals">לכל המבצעים</a></div>${rail(deals)}</section>
   <section><div class="sec-head"><h2>הכי נמכרים</h2></div>${rail(best)}</section>
@@ -237,7 +237,7 @@ function viewProduct() {
       </div>
       <div class="branches" id="branches" hidden><table><tbody>${branches.map(([br, n]) => `<tr><td>${esc(br)}</td><td class="${n ? "ok" : "no"}">${n ? `במלאי (${n})` : "אזל"}</td></tr>`).join("")}</tbody></table></div>
       <div class="ask-box">
-        <img src="${avatarSrc()}" alt="" width="36" height="36">
+        ${orb()}
         <div><b>יש שאלה על המוצר?</b><span>נוי יודעת הכול עליו: מידות, התאמה, חשמל, אספקה.</span></div>
         <div class="ask-chips">${["נכנס לנישה שלי?", "מה ההבדל מהדגם הזול יותר?", "מתי יגיע אליי?"].map((q) => `<button class="chip" data-act="ask" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>
@@ -471,6 +471,8 @@ function setupCheckout() {
     go("done-" + (10236 + Math.floor(Math.random() * 500)));
   });
 }
+
+export const orb = (cls = "") => `<span class="orb ${cls}" aria-hidden="true"><i class="o1"></i><i class="o2"></i><i class="o3"></i><span class="eyes"><b></b><b></b></span></span>`;
 
 export function avatarSrc() {
   return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0e7c78"/><stop offset="1" stop-color="#0b4f6c"/></linearGradient></defs><circle cx="32" cy="32" r="32" fill="url(#a)"/><circle cx="32" cy="27" r="11" fill="#ffe2c6"/><path d="M19 28c0-10 6-15 13-15s13 5 13 15c-3-5-8-7-13-7s-10 2-13 7z" fill="#3a2418"/><path d="M14 56c3-10 10-14 18-14s15 4 18 14" fill="#f4b740"/><circle cx="28" cy="28" r="1.6" fill="#3a2418"/><circle cx="36" cy="28" r="1.6" fill="#3a2418"/><path d="M28.5 32.5q3.5 2.6 7 0" stroke="#c0563b" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>`);
