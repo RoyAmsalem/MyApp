@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>http://localhost:3000/demo-store/</loc></url>
+  <url><loc>http://localhost:3000/demo-store/warranty</loc></url>
+  <url><loc>http://localhost:3000/demo-store/shipping</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/wm-nordika-7</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/wm-nordika-9</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/wm-volta-8</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/wm-kaisen-10</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/dryer-volta-8</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/tv-kaisen-50</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/tv-kaisen-55</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/tv-volta-65</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/tv-nordika-43</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/fridge-volta-500</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/fridge-nordika-350</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/ac-kaisen-1hp</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/ac-volta-15hp</loc></url>
+  <url><loc>http://localhost:3000/demo-store/products/dw-nordika-14</loc></url>
+</urlset>

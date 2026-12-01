@@ -1,0 +1,32 @@
+{
+  "name": "hebrew-shop-bot",
+  "version": "1.0.0",
+  "description": "Hebrew AI shopping assistant for e-commerce sites",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node src/server.js",
+    "crawl": "node src/crawler.js",
+    "demo-store": "node scripts/build-demo-store.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RoyAmsalem/myapp.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/RoyAmsalem/myapp/issues"
+  },
+  "homepage": "https://github.com/RoyAmsalem/myapp#readme",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "cheerio": "^1.2.0",
+    "express": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
