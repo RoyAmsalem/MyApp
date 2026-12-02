@@ -39,7 +39,7 @@ const page = (title, body, extraHead = "") => `<!doctype html>
 </head><body><header><a href="${BASE}">חשמל דמו</a> · <a href="${BASE}warranty">אחריות</a> · <a href="${BASE}shipping">משלוחים והחזרות</a></header>
 ${body}
 <footer><small>חנות דמו פיקטיבית לבדיקת הצ'טבוט. המחירים והמוצרים אינם אמיתיים.</small></footer>
-<script src="/widget.js" data-client="demo" data-title="העוזר של חשמל דמו" defer></script>
+<script src="/widget.js" data-client="demo" defer></script>
 </body></html>`;
 
 fs.rmSync(OUT, { recursive: true, force: true });

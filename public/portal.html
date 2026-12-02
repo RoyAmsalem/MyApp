@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>פורטל העסק · ShopBot</title><meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ui.css">
+</head><body><div id="root"></div>
+<script type="module">
+import { $, esc, num, ago, when, api, toast, copy, statusPill, levelPill, thread, kpis, bars, loginScreen, shell, topbar } from "/ui.js";
+const root = $("#root");
+const ownerBiz = new URLSearchParams(location.search).get("biz"); // the owner opening a business's portal
+const q = (p) => (ownerBiz ? p + (p.includes("?") ? "&" : "?") + "biz=" + encodeURIComponent(ownerBiz) : p);
+let O = null, ui = null, timer = null;
+
+async function boot() {
+  try { O = await api(q("/api/portal/overview")); }
+  catch (e) {
+    if (!e.auth) { root.innerHTML = `<div class="login"><div class="card">${esc(e.message)}</div></div>`; return; }
+    return loginScreen(root, { title: "כניסה לפורטל העסק", sub: "ניהול הבוט, השיחות וההגדרות של העסק שלכם", fields: [{ name: "biz", label: "מזהה עסק", dir: "ltr", ac: "username" }, { name: "password", label: "סיסמה", type: "password", ac: "current-password" }], onSubmit: async (d) => { await api("/api/login", { method: "POST", body: { role: "biz", ...d } }); boot(); } });
+  }
+  const nav = [{ id: "home", icon: "🏠", label: "סקירה" }, { id: "convs", icon: "💬", label: "שיחות" }];
+  if (O.biz.handoff.enabled) nav.push({ id: "inbox", icon: "🎧", label: "פניות לנציג" });
+  nav.push({ id: "bot", icon: "🤖", label: "הגדרות הבוט" }, { id: "handoff", icon: "🙋", label: "מעבר לנציג" }, { id: "catalog", icon: "📦", label: "קטלוג וסריקה" }, { id: "install", icon: "🧩", label: "התקנה באתר" });
+  ui = shell(root, { title: O.biz.name, sub: "פורטל העסק", nav, who: O.asOwner ? "מחובר כמנהל המערכת" : `מזהה: ${esc(O.biz.id)}`, onLogout: async () => { if (ownerBiz) return (location.href = "/admin#biz/" + ownerBiz); await api("/api/logout", { method: "POST" }); location.reload(); } });
+  ui.badge("inbox", O.stats.waiting);
+  addEventListener("hashchange", route); route();
+}
+async function refresh() { O = await api(q("/api/portal/overview")); ui.badge("inbox", O.stats.waiting); }
+
+function route() {
+  clearInterval(timer);
+  const [id, arg] = (location.hash.slice(1) || "home").split("/");
+  ui.mark(id);
+  const v = ui.view;
+  const owner = O.asOwner ? `<div class="banner info">אתם צופים בפורטל של <b>${esc(O.biz.name)}</b> בתור מנהל המערכת. <a href="/admin#biz/${esc(O.biz.id)}">חזרה לקונסולה</a></div>` : "";
+  ({ home, convs: () => convs("all", arg), inbox: () => convs("live", arg), bot, handoff, catalog, install }[id] || home)(v, owner);
+}
+
+// ---------- overview ----------
+function home(v, owner) {
+  const s = O.stats, h = O.health;
+  const banners = [];
+  if (O.biz.status !== "active") banners.push(`<div class="banner warn">הבוט מושהה כרגע ולא מוצג באתר. לחידוש פנו אלינו.</div>`);
+  if (!O.catalog) banners.push(`<div class="banner warn">${O.crawling ? "סורקים את האתר שלכם עכשיו. זה לוקח כמה דקות." : "האתר עוד לא נסרק."}</div>`);
+  if (!O.biz.lastSeen) banners.push(`<div class="banner info">הבוט עוד לא נראה באתר שלכם. <a href="#install">איך מתקינים</a></div>`);
+  v.innerHTML = owner + topbar("סקירה") + banners.join("") +
+    kpis([[num(s.today), "שיחות היום"], [num(s.week), "שיחות ב-7 ימים"], [s.selfServe == null ? "—" : s.selfServe + "%", "נפתרו בלי נציג"], [num(s.withProducts), "שיחות שהציגו מוצרים"], [num(O.catalog?.products), "מוצרים שהבוט מכיר"]]) +
+    `<div class="grid two"><div class="card"><h2>על מה הלקוחות שואלים</h2>${bars(O.top)}</div>
+     <div class="card"><h2>שיחות אחרונות<span class="sp"></span><a class="btn ghost sm" href="#convs">לכל השיחות</a></h2>${O.recent.length ? `<div class="tbl"><table><tbody>${O.recent.map((c) => `<tr class="click" data-c="${c.id}"><td>${esc(c.first || "—")}<div class="small muted">${ago(c.started)} · ${c.count} הודעות</div></td><td>${statusPill(c.status)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">עוד אין שיחות</div>`}</div>
+     <div class="card"><h2>מצב המערכת ${levelPill(h?.level)}</h2>${h ? `<div class="chk">${h.checks.map((c) => `<div><span class="dot ${c.level}"></span><b>${esc(c.label)}</b><span class="muted">${esc(c.detail)}</span></div>`).join("")}</div><p class="small muted">נבדק ${ago(h.at)}. הבדיקה רצה כל לילה.</p>` : `<div class="empty">הבדיקה היומית עוד לא רצה</div>`}</div></div>`;
+  v.querySelectorAll("[data-c]").forEach((r) => (r.onclick = () => (location.hash = "convs/" + r.dataset.c)));
+}
+
+// ---------- conversations (all) / live hand-offs ----------
+async function convs(mode, openId) {
+  const v = ui.view; const live = mode === "live";
+  let filter = live ? "" : "";
+  v.innerHTML = topbar(live ? "פניות לנציג" : "שיחות", live ? "" : `<input type="search" id="q" placeholder="חיפוש בשיחות" style="max-width:240px"><select id="f" style="max-width:170px"><option value="">כל השיחות</option><option value="handoff">ביקשו נציג</option><option value="bot">הבוט עונה</option><option value="closed">סגורות</option></select>`) +
+    (live ? `<div class="banner info">כאן מופיעות רק שיחות שבהן הלקוח ביקש נציג. הבוט מנסה קודם לפתור בעצמו, ומעביר רק כשממש מבקשים.</div>` : "") +
+    `<div class="split"><div class="list" id="list"></div><div class="card" id="pane"><div class="empty">בחרו שיחה מהרשימה</div></div></div>`;
+  let selected = openId || null;
+  const load = async () => {
+    let list = await api(q("/api/portal/convs" + (filter ? "?status=" + filter : "")));
+    if (live) list = list.filter((c) => c.status === "waiting" || c.status === "agent");
+    const term = $("#q")?.value.trim(); if (term) list = list.filter((c) => (c.first + " " + (c.last?.text || "")).includes(term));
+    $("#list").innerHTML = list.length ? list.map((c) => `<button class="item ${c.id === selected ? "on" : ""}" data-c="${c.id}"><div class="t">${statusPill(c.status)}<span>${ago(c.updated)}</span><span>· ${c.count} הודעות</span>${c.rating === "down" ? "<span>👎</span>" : c.rating === "up" ? "<span>👍</span>" : ""}</div><div>${esc(c.first || "—")}</div></button>`).join("") : `<div class="empty">${live ? "אין פניות פתוחות 🎉" : "אין שיחות"}</div>`;
+    $("#list").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { selected = b.dataset.c; history.replaceState(null, "", "#" + (live ? "inbox" : "convs") + "/" + selected); load(); open(selected); }));
+  };
+  const open = async (id) => {
+    const c = await api(q("/api/portal/convs/" + id));
+    const canAct = O.biz.handoff.enabled && c.status !== "closed";
+    $("#pane").innerHTML = `<h2>${statusPill(c.status)} <span class="small muted">${when(c.started)}</span><span class="sp"></span>${canAct && c.status !== "agent" ? `<button class="btn sm" data-a="take">אני לוקח/ת את השיחה</button>` : ""}${canAct && c.status !== "bot" ? `<button class="btn ghost sm" data-a="bot">החזרה לבוט</button>` : ""}${c.status !== "closed" ? `<button class="btn ghost sm" data-a="close">סגירה</button>` : ""}</h2>
+      ${c.page ? `<p class="small muted">התחילה בעמוד: <a href="${esc(c.page)}" target="_blank" rel="noopener" dir="ltr">${esc(c.page.slice(0, 80))}</a></p>` : ""}
+      <div class="thread" id="th">${thread(c)}</div>
+      ${O.biz.handoff.enabled && c.status !== "closed" ? `<form id="rep" class="row" style="margin-top:10px"><input type="text" name="t" placeholder="תשובה ללקוח (מופיעה אצלו בצ'אט)" style="flex:1" required><button class="btn">שליחה</button></form>` : ""}`;
+    const th = $("#th"); th.scrollTop = th.scrollHeight;
+    $("#pane").querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => { await api(q(`/api/portal/convs/${id}/${b.dataset.a}`), { method: "POST", body: {} }); open(id); load(); refresh(); }));
+    const f = $("#rep"); if (f) f.onsubmit = async (e) => { e.preventDefault(); await api(q(`/api/portal/convs/${id}/reply`), { method: "POST", body: { text: f.t.value } }); f.reset(); open(id); load(); };
+  };
+  $("#q") && ($("#q").oninput = load);
+  $("#f") && ($("#f").onchange = (e) => { filter = e.target.value; load(); });
+  await load(); if (selected) open(selected);
+  if (live) timer = setInterval(async () => { await load(); await refresh(); if (selected && !$("#rep input:focus")) open(selected); }, 5000);
+}
+
+// ---------- bot settings ----------
+function bot(v, owner) {
+  const b = O.biz.bot;
+  v.innerHTML = owner + topbar("הגדרות הבוט") + `<div class="grid two"><form class="card" id="f"><h2>איך הבוט נראה ומדבר</h2>
+    <label class="f"><span>שם הבוט</span><input type="text" name="name" value="${esc(b.name)}"></label>
+    <div class="row"><label class="f" style="flex:1"><span>צבע</span><input type="color" name="color" value="${esc(b.color)}" style="width:100%;height:40px"></label>
+    <label class="f" style="flex:1"><span>צד במסך</span><select name="position"><option value="left" ${b.position !== "right" ? "selected" : ""}>שמאל</option><option value="right" ${b.position === "right" ? "selected" : ""}>ימין</option></select></label></div>
+    <label class="f"><span>הודעת פתיחה</span><input type="text" name="greeting" value="${esc(b.greeting)}"></label>
+    <label class="f"><span>סגנון דיבור</span><input type="text" name="tone" value="${esc(b.tone)}" placeholder="למשל: צעיר וקליל, או רשמי ומקצועי"></label>
+    <label class="f"><span>מה עוד הבוט צריך לדעת על העסק</span><textarea name="extraInfo" placeholder="שעות פתיחה, סניפים, טלפון, מבצעים, מדיניות שלא מופיעה באתר…">${esc(b.extraInfo)}</textarea></label>
+    <button class="btn">שמירה</button></form>
+    <div class="card"><h2>איך זה ייראה ללקוח</h2><p class="muted small">ככה הבוט מופיע באתר שלכם. הלקוחות רואים רק את הבועה ואת הצ'אט, בלי שום מסך ניהול.</p>
+    <div id="pv" style="border:1px dashed var(--line);border-radius:14px;padding:16px;background:var(--soft)"></div></div></div>`;
+  const pv = () => { const d = Object.fromEntries(new FormData($("#f"))); $("#pv").innerHTML = `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="orb" style="background:${esc(d.color)}"></span><b>${esc(d.name)}</b></div><div class="msg assistant" style="max-width:100%">${esc(d.greeting)}</div>`; };
+  $("#f").oninput = pv; pv();
+  $("#f").onsubmit = async (e) => { e.preventDefault(); O.biz = await api(q("/api/portal/settings"), { method: "PUT", body: { bot: Object.fromEntries(new FormData(e.target)) } }); toast("נשמר ✓"); };
+}
+
+// ---------- hand-off ----------
+function handoff(v, owner) {
+  const h = O.biz.handoff;
+  v.innerHTML = owner + topbar("מעבר לנציג") + `<form class="card" id="f" style="max-width:720px">
+    <div class="banner info">המטרה של הבוט היא לחסוך פניות לנציגים. גם כשהאפשרות פעילה, הבוט לא מציע נציג ביוזמתו, מנסה קודם לפתור לבד, ומעביר רק כשהלקוח מתעקש או כשמדובר בדבר שרק הצוות יכול לטפל בו (הזמנה קיימת, תלונה, החזר).</div>
+    <label class="switch"><input type="checkbox" name="enabled" ${h.enabled ? "checked" : ""}><span><b>לאפשר מעבר לנציג</b><small>כבוי: הבוט מטפל בהכול לבד, ולכל היותר נותן את פרטי הקשר שלמטה.</small></span></label>
+    <label class="switch"><input type="checkbox" name="liveChat" ${h.liveChat ? "checked" : ""}><span><b>צ'אט חי מהפורטל</b><small>הפנייה מופיעה כאן ב"פניות לנציג", ומה שתכתבו מגיע ללקוח באותו צ'אט.</small></span></label>
+    <h2 style="margin-top:18px">פרטי קשר (כשאין מענה או כשהמעבר כבוי)</h2>
+    <div class="row"><label class="f" style="flex:1"><span>טלפון</span><input type="text" name="phone" value="${esc(h.contact.phone)}" dir="ltr"></label><label class="f" style="flex:1"><span>וואטסאפ</span><input type="text" name="whatsapp" value="${esc(h.contact.whatsapp)}" dir="ltr"></label></div>
+    <div class="row"><label class="f" style="flex:1"><span>מייל</span><input type="email" name="email" value="${esc(h.contact.email)}" dir="ltr"></label><label class="f" style="flex:1"><span>שעות מענה</span><input type="text" name="hours" value="${esc(h.contact.hours)}" placeholder="א׳-ה׳ 9:00-18:00"></label></div>
+    <button class="btn">שמירה</button></form>`;
+  $("#f").onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target;
+    O.biz = await api(q("/api/portal/settings"), { method: "PUT", body: { handoff: { enabled: f.enabled.checked, liveChat: f.liveChat.checked, contact: { phone: f.phone.value, whatsapp: f.whatsapp.value, email: f.email.value, hours: f.hours.value } } } });
+    toast("נשמר ✓"); boot();
+  };
+}
+
+// ---------- catalog ----------
+function catalog(v, owner) {
+  const c = O.catalog;
+  const label = { new: "מוצר חדש", price: "שינוי מחיר", removed: "ירד מהאתר" };
+  v.innerHTML = owner + topbar("קטלוג וסריקה", `<button class="btn" id="go" ${O.crawling ? "disabled" : ""}>${O.crawling ? "סורק עכשיו…" : "סריקה עכשיו"}</button>`) +
+    kpis([[num(c?.products), "מוצרים"], [num(c?.infoPages), "דפי מידע (משלוחים, אחריות…)"], [c ? ago(c.lastCrawl) : "—", "סריקה אחרונה"]]) +
+    `<div class="card"><h2>שינויים אחרונים באתר</h2>${c?.changes?.length ? `<div class="tbl"><table><tbody>${c.changes.map((x) => `<tr><td><span class="pill">${label[x.type] || x.type}</span></td><td>${esc(x.name)}</td><td class="muted">${x.type === "price" ? `₪${num(x.from)} ← ₪${num(x.to)}` : x.price ? "₪" + num(x.price) : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">אין שינויים</div>`}
+    <p class="small muted">הבוט סורק את האתר אוטומטית כל לילה, כך שמחירים ומוצרים חדשים מתעדכנים לבד.</p></div>`;
+  $("#go").onclick = async () => { await api(q("/api/portal/crawl"), { method: "POST" }); toast("הסריקה התחילה"); O.crawling = true; catalog(v, owner); };
+}
+
+// ---------- install ----------
+function install(v, owner) {
+  const tag = `<script src="${O.publicUrl}/widget.js" data-client="${O.biz.id}" defer><\/script>`;
+  const steps = { "WordPress / WooCommerce": "תוסף כמו WPCode → Header & Footer → להדביק בחלק התחתון (Footer)", Shopify: "Online Store › Themes › ⋯ › Edit code › theme.liquid › להדביק לפני </body>", Wix: "הגדרות › קוד מותאם אישית › להוסיף קוד › כל העמודים › Body - end", "Google Tag Manager": "תג חדש › Custom HTML › להדביק › טריגר All Pages", "אתר אחר": "להדביק לפני </body> בכל העמודים, או לשלוח את הקוד למי שבנה את האתר" };
+  v.innerHTML = owner + topbar("התקנה באתר") + `<div class="card" style="max-width:820px"><h2>שורת קוד אחת</h2><pre id="tag">${esc(tag)}</pre><button class="btn sm" id="cp">העתקה</button>
+    <h2 style="margin-top:20px">איפה מדביקים</h2><div class="tbl"><table><tbody>${Object.entries(steps).map(([k, s]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(s)}</td></tr>`).join("")}</tbody></table></div>
+    <h2 style="margin-top:20px">סטטוס</h2><p>${O.biz.lastSeen ? `✅ הבוט נטען באתר לאחרונה ${ago(O.biz.lastSeen.at)} (${esc(O.biz.lastSeen.host)})` : "⏳ הבוט עוד לא נראה באתר. אחרי ההדבקה, היכנסו לאתר ורעננו."}</p></div>`;
+  $("#cp").onclick = () => copy(tag);
+}
+
+boot();
+</script></body></html>

@@ -1,153 +1,344 @@
+// ShopBot server. Three separate surfaces:
+//   1. Customer: the chat bubble on the store's own site (/widget.js + /api/chat). Nothing else is visible.
+//   2. Business portal (/portal): each store logs in to its own system: conversations, hand-offs (optional), bot settings, install.
+//   3. Owner console (/admin): you. All businesses, health, daily bug scan, every conversation, events, usage.
 import express from "express";
 import path from "node:path";
-import { ROOT, loadCatalog, loadClients, getClient } from "./store.js";
+import crypto from "node:crypto";
+import * as S from "./store.js";
+import * as C from "./convs.js";
+import * as db from "./db.js";
 import { crawlClient } from "./crawler.js";
 import { chat, hasClaude } from "./chat.js";
+import { runHealth, latestHealth, checkBusiness } from "./health.js";
+import { execFileSync } from "node:child_process";
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
-const CRAWL_HOUR = Number(process.env.CRAWL_HOUR ?? 3); // daily crawl hour (server local time)
+const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
+const OWNER_PASSWORD = process.env.ADMIN_PASSWORD || process.env.ADMIN_TOKEN || "";
+const SECRET = process.env.SESSION_SECRET || process.env.ADMIN_TOKEN || crypto.randomBytes(32).toString("hex");
+const DAILY_HOUR = Number(process.env.CRAWL_HOUR ?? 3);
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "64kb" }));
+app.use((req, res, next) => { res.set("X-Content-Type-Options", "nosniff"); res.set("Referrer-Policy", "strict-origin-when-cross-origin"); next(); });
 
-// The widget runs on the client's own domain, so the chat API allows cross-origin calls.
-app.use("/api/chat", (req, res, next) => {
+// ---------------- helpers ----------------
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const hitsBy = new Map();
+const limiter = (name, max, ms = 60_000) => (req, res, next) => {
+  const key = name + ":" + req.ip, t = Date.now();
+  const arr = (hitsBy.get(key) || []).filter((x) => t - x < ms);
+  if (arr.length >= max) return res.status(429).json({ error: "יותר מדי בקשות, נסו שוב בעוד דקה" });
+  arr.push(t); hitsBy.set(key, arr); next();
+};
+setInterval(() => { const t = Date.now(); for (const [k, v] of hitsBy) if (!v.some((x) => t - x < 3_600_000)) hitsBy.delete(k); }, 600_000).unref();
+const cors = (methods) => (req, res, next) => {
   res.set("Access-Control-Allow-Origin", "*");
   res.set("Access-Control-Allow-Headers", "content-type");
-  res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.set("Access-Control-Allow-Methods", methods);
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
-});
+};
+const bizView = (b) => { const { portal, ...rest } = b; return { ...rest, hasPassword: Boolean(portal?.passHash) }; };
+const convSummary = (c) => {
+  const firstUser = c.messages.find((m) => m.role === "user");
+  const last = c.messages.at(-1);
+  return { id: c.id, biz: c.biz, started: c.started, updated: c.updated, status: c.status, page: c.page, handoff: c.handoff || null, rating: c.rating || null, errors: c.errors || 0, products: c.products || 0, count: c.messages.filter((m) => m.role === "user").length, first: firstUser?.text?.slice(0, 140) || "", last: last ? { role: last.role, text: String(last.text || "").slice(0, 140) } : null };
+};
 
-// Simple per-IP rate limit to protect API spend.
-const hits = new Map();
-function rateLimit(req, res, next) {
-  const key = req.ip;
-  const now = Date.now();
-  const arr = (hits.get(key) || []).filter((t) => now - t < 60_000);
-  if (arr.length >= 20) return res.status(429).json({ error: "יותר מדי הודעות, נסה שוב בעוד דקה" });
-  arr.push(now);
-  hits.set(key, arr);
-  next();
+// ---------------- sessions (signed cookie) ----------------
+const sign = (v) => crypto.createHmac("sha256", SECRET).update(v).digest("base64url");
+function setSession(res, req, data) {
+  const v = Buffer.from(JSON.stringify({ ...data, exp: Date.now() + 14 * 864e5 })).toString("base64url");
+  res.cookie("sb_s", v + "." + sign(v), { httpOnly: true, sameSite: "lax", secure: req.secure, maxAge: 14 * 864e5, path: "/" });
+}
+function session(req) {
+  const raw = (req.headers.cookie || "").split(/;\s*/).find((c) => c.startsWith("sb_s="))?.slice(5);
+  if (!raw) return null;
+  const [v, sig] = raw.split(".");
+  if (!v || !sig || sig.length !== sign(v).length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(v)))) return null;
+  try { const s = JSON.parse(Buffer.from(v, "base64url").toString()); return s.exp > Date.now() ? s : null; } catch { return null; }
+}
+const isOwner = (req) => session(req)?.role === "owner" || (OWNER_PASSWORD && req.get("x-admin-token") === OWNER_PASSWORD);
+const owner = (req, res, next) => (isOwner(req) ? next() : res.status(401).json({ error: "צריך להתחבר" }));
+// The portal: a business sees only itself. The owner can open any business's portal (?biz=).
+function portalBiz(req, res, next) {
+  const s = session(req);
+  const id = s?.role === "biz" ? s.biz : isOwner(req) ? req.query.biz : null;
+  const b = id && S.getBusiness(id);
+  if (!b) return res.status(401).json({ error: "צריך להתחבר" });
+  if (s?.role === "biz" && s.pv !== (b.portal?.passHash || "").slice(-8)) return res.status(401).json({ error: "הסיסמה שונתה, צריך להתחבר מחדש" });
+  req.biz = b; req.asOwner = isOwner(req); next();
 }
 
-app.post("/api/chat", rateLimit, async (req, res) => {
-  const { client: clientId, messages } = req.body || {};
-  const catalog = clientId && loadCatalog(clientId);
-  if (!catalog) return res.status(404).json({ error: "unknown client or catalog not crawled yet" });
-  if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: "messages required" });
-  const history = messages
-    .slice(-12)
-    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
-  while (history.length && history[0].role !== "user") history.shift();
-  if (!history.length || history.at(-1).role !== "user") return res.status(400).json({ error: "last message must be from user" });
-  try {
-    res.json(await chat(catalog, history));
-  } catch (e) {
-    console.error("chat error:", e?.status || "", e?.message || e);
-    res.status(500).json({ error: "שגיאה זמנית, נסה שוב" });
+app.post("/api/login", limiter("login", 8), wrap(async (req, res) => {
+  const { role, password, biz } = req.body || {};
+  if (role === "owner") {
+    if (!OWNER_PASSWORD) return res.status(503).json({ error: "לא הוגדרה סיסמת מנהל בשרת (ADMIN_PASSWORD)" });
+    const a = Buffer.from(String(password || "")), b = Buffer.from(OWNER_PASSWORD);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { await C.logEvent("warn", "auth", "ניסיון כניסה שגוי לקונסולת המנהל"); return res.status(401).json({ error: "סיסמה שגויה" }); }
+    setSession(res, req, { role: "owner" }); return res.json({ ok: true });
   }
-});
+  const b = S.getBusiness(String(biz || "").trim().toLowerCase());
+  if (!b || !S.checkPassword(password || "", b.portal?.passHash)) return res.status(401).json({ error: "מזהה עסק או סיסמה שגויים" });
+  setSession(res, req, { role: "biz", biz: b.id, pv: b.portal.passHash.slice(-8) });
+  res.json({ ok: true, biz: b.id });
+}));
+app.post("/api/logout", (req, res) => { res.clearCookie("sb_s", { path: "/" }); res.json({ ok: true }); });
+app.get("/api/me", (req, res) => { const s = session(req); res.json(s ? { role: s.role, biz: s.biz || null } : { role: null }); });
 
-app.get("/api/client/:id", (req, res) => {
-  const c = getClient(req.params.id);
-  const cat = loadCatalog(req.params.id);
-  if (!c) return res.status(404).json({ error: "not found" });
-  res.set("Access-Control-Allow-Origin", "*");
-  res.json({ id: c.id, name: c.name, host: new URL(c.baseUrl).hostname.replace(/^www\./, ""), ready: Boolean(cat), products: cat?.products?.length || 0, crawling: running.has(c.id), mode: hasClaude() ? "ai" : "demo" });
-});
-
-// ---- admin ----
-function admin(req, res, next) {
-  if (!ADMIN_TOKEN || req.get("x-admin-token") !== ADMIN_TOKEN) return res.status(401).json({ error: "unauthorized" });
-  next();
-}
-app.post("/api/admin/crawl/:id", admin, async (req, res) => {
-  try {
-    res.json(await crawlClient(req.params.id));
-  } catch (e) {
-    res.status(400).json({ error: e.message });
-  }
-});
-app.get("/api/admin/status", admin, (req, res) => {
-  res.json(
-    loadClients().map((c) => {
-      const cat = loadCatalog(c.id);
-      return {
-        id: c.id,
-        name: c.name,
-        lastCrawl: cat?.lastCrawl || null,
-        products: cat?.products.filter((p) => p.available !== false).length || 0,
-        infoPages: cat?.infoPages.length || 0,
-        recentChanges: cat?.recentChanges.slice(0, 20) || [],
-      };
-    })
-  );
-});
-
-// ---- static ----
+// ======================= 1. CUSTOMER (public) =======================
 app.get("/widget.js", (req, res) => {
   res.set("Access-Control-Allow-Origin", "*");
   res.set("Cache-Control", "public, max-age=300");
-  res.sendFile(path.join(ROOT, "public", "widget.js"));
+  res.sendFile(path.join(S.ROOT, "public", "widget.js"));
 });
-// Local-only test on a real site: a Tampermonkey script that shows the bubble only in your own browser.
-app.get("/shopbot-test.user.js", (req, res) => {
-  const origin = `${req.protocol}://${req.get("host")}`;
+
+app.use("/api/client", cors("GET, OPTIONS"));
+app.get("/api/client/:id", wrap(async (req, res) => {
+  const b = S.getBusiness(req.params.id);
+  if (!b) return res.status(404).json({ error: "not found" });
+  // remember where the widget runs (installed check), at most every 10 minutes
+  const from = S.hostOf(req.get("origin") || req.get("referer") || "");
+  if (from && !/^(localhost|127\.)/.test(from) && (!b.lastSeen || Date.now() - new Date(b.lastSeen.at).getTime() > 600_000)) { b.lastSeen = { at: new Date().toISOString(), host: from }; S.saveBusiness(b).catch(() => {}); }
+  res.json({ ...S.publicConfig(b), mode: hasClaude() ? "ai" : "demo" });
+}));
+
+app.use("/api/chat", cors("POST, OPTIONS"));
+app.post("/api/chat", limiter("chat", 20), wrap(async (req, res) => {
+  const { client, conv: convId, text, page } = req.body || {};
+  const b = S.getBusiness(client);
+  if (!b || b.status !== "active") return res.status(404).json({ error: "הבוט לא פעיל באתר הזה" });
+  const msg = String(text || "").trim().slice(0, 2000);
+  if (!msg) return res.status(400).json({ error: "empty" });
+  const conv = await C.openConv(b.id, convId, { page });
+  const n = await C.addMsg(conv, { role: "user", text: msg });
+  // a human has (or will) take this chat: the bot stays quiet
+  if (conv.status === "waiting" || conv.status === "agent") return res.json({ conv: conv.id, status: conv.status, n, text: null, products: [] });
+  const catalog = S.loadCatalog(b.id);
+  if (!catalog) return res.json({ conv: conv.id, status: conv.status, n, text: "אני עוד לומדת את האתר 🙂 נסו שוב בעוד כמה דקות.", products: [] });
+  const history = conv.messages.filter((m) => (m.role === "user" || m.role === "assistant" || m.role === "agent") && m.text).slice(-14)
+    .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
+  while (history.length && history[0].role !== "user") history.shift();
+  // merge consecutive same-role turns (API requires alternation)
+  const merged = []; for (const h of history) { if (merged.at(-1)?.role === h.role) merged.at(-1).content += "\n" + h.content; else merged.push({ ...h }); }
+  const t0 = Date.now();
+  try {
+    const r = await chat(catalog, merged, b);
+    if (r.usage) { conv.usage.input += r.usage.input || 0; conv.usage.output += r.usage.output || 0; }
+    const n2 = await C.addMsg(conv, { role: "assistant", text: r.text, products: r.products, ms: Date.now() - t0 });
+    if (r.handoff && b.handoff?.enabled) await C.requestHuman(conv, r.handoff.reason);
+    res.json({ conv: conv.id, status: conv.status, n: n2, text: r.text, products: r.products, mode: r.mode });
+  } catch (e) {
+    conv.errors = (conv.errors || 0) + 1; await C.save(conv);
+    await C.logEvent("error", "chat", `${e?.status || ""} ${e?.message || e}`.trim(), b.id, { conv: conv.id });
+    res.status(500).json({ conv: conv.id, error: "שגיאה זמנית, נסו שוב" });
+  }
+}));
+
+// the widget polls this while a human handles the chat
+app.use("/api/conv", cors("GET, POST, OPTIONS"));
+app.get("/api/conv/:id", wrap(async (req, res) => {
+  const c = await C.getConv(req.params.id);
+  if (!c) return res.status(404).json({ error: "not found" });
+  const since = Math.max(0, Number(req.query.since) || 0);
+  res.json({ status: c.status, n: c.messages.length, messages: c.messages.slice(since).map((m, i) => ({ i: since + i, role: m.role, text: m.text, products: m.products || [] })).filter((m) => m.role !== "user") });
+}));
+app.post("/api/conv/:id/rate", limiter("rate", 10), wrap(async (req, res) => {
+  const c = await C.getConv(req.params.id);
+  if (!c) return res.status(404).json({ error: "not found" });
+  c.rating = req.body?.rating === "down" ? "down" : "up"; await C.save(c); res.json({ ok: true });
+}));
+
+// ======================= 2. BUSINESS PORTAL =======================
+app.get("/api/portal/overview", portalBiz, wrap(async (req, res) => {
+  const b = req.biz, cat = S.loadCatalog(b.id);
+  const convs = await C.listConvs({ biz: b.id }, 1000);
+  const health = await latestHealth();
+  res.json({
+    biz: bizView(b), asOwner: req.asOwner, publicUrl: PUBLIC_URL, mode: hasClaude() ? "ai" : "demo",
+    catalog: cat ? { lastCrawl: cat.lastCrawl, products: cat.products.filter((p) => p.available !== false).length, infoPages: cat.infoPages.length, changes: cat.recentChanges.slice(0, 15) } : null,
+    crawling: running.has(b.id),
+    stats: C.stats(convs), top: C.topQuestions(convs),
+    recent: convs.slice(0, 8).map(convSummary),
+    health: health?.results?.find((r) => r.biz === b.id) || null,
+  });
+}));
+app.get("/api/portal/convs", portalBiz, wrap(async (req, res) => {
+  let list = (await C.listConvs({ biz: req.biz.id }, 500)).map(convSummary);
+  if (req.query.status) list = list.filter((c) => (req.query.status === "handoff" ? c.handoff : c.status === req.query.status));
+  if (req.query.q) { const q = String(req.query.q); list = list.filter((c) => c.first.includes(q) || c.last?.text.includes(q)); }
+  res.json(list);
+}));
+const ownConv = async (req, res) => { const c = await C.getConv(req.params.id); if (!c || c.biz !== req.biz.id) { res.status(404).json({ error: "not found" }); return null; } return c; };
+app.get("/api/portal/convs/:id", portalBiz, wrap(async (req, res) => { const c = await ownConv(req, res); if (c) res.json(c); }));
+app.post("/api/portal/convs/:id/:action", portalBiz, wrap(async (req, res) => {
+  const c = await ownConv(req, res); if (!c) return;
+  const who = String(req.body?.agent || "נציג").slice(0, 40);
+  const a = req.params.action;
+  if (a === "take") { c.status = "agent"; c.agent = who; await C.addMsg(c, { role: "system", text: `${who} הצטרף/ה לשיחה` }); }
+  else if (a === "reply") { const t = String(req.body?.text || "").trim().slice(0, 2000); if (!t) return res.status(400).json({ error: "empty" }); if (c.status !== "agent") { c.status = "agent"; c.agent = who; } await C.addMsg(c, { role: "agent", text: t, agent: who }); }
+  else if (a === "bot") { c.status = "bot"; await C.addMsg(c, { role: "system", text: "השיחה חזרה לבוט" }); }
+  else if (a === "close") { c.status = "closed"; await C.addMsg(c, { role: "system", text: "השיחה נסגרה" }); }
+  else return res.status(400).json({ error: "unknown action" });
+  res.json(c);
+}));
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
+function applySettings(b, body) {
+  if (body.bot) {
+    const bot = pick(body.bot, ["name", "color", "position", "greeting", "tone", "extraInfo"]);
+    for (const k in bot) bot[k] = String(bot[k]).slice(0, k === "extraInfo" ? 4000 : 300);
+    if (bot.color && !/^#[0-9a-f]{6}$/i.test(bot.color)) delete bot.color;
+    if (bot.position && !["left", "right"].includes(bot.position)) delete bot.position;
+    Object.assign(b.bot, bot);
+  }
+  if (body.handoff) {
+    if (body.handoff.enabled !== undefined) b.handoff.enabled = !!body.handoff.enabled;
+    if (body.handoff.liveChat !== undefined) b.handoff.liveChat = !!body.handoff.liveChat;
+    if (body.handoff.contact) for (const k of ["phone", "whatsapp", "email", "hours"]) if (body.handoff.contact[k] !== undefined) b.handoff.contact[k] = String(body.handoff.contact[k]).slice(0, 120);
+  }
+}
+app.put("/api/portal/settings", portalBiz, wrap(async (req, res) => { applySettings(req.biz, req.body || {}); await S.saveBusiness(req.biz); res.json(bizView(req.biz)); }));
+app.post("/api/portal/crawl", portalBiz, limiter("crawl", 3, 600_000), (req, res) => { crawlSafe(req.biz.id); res.json({ started: true }); });
+
+// ======================= 3. OWNER CONSOLE =======================
+app.use("/api/admin", owner);
+app.get("/api/admin/overview", wrap(async (req, res) => {
+  const all = await C.listConvs(null, 3000);
+  const health = await latestHealth();
+  const events = await C.listEvents({ limit: 30 });
+  const businesses = S.listBusinesses().map((b) => {
+    const convs = all.filter((c) => c.biz === b.id); const cat = S.loadCatalog(b.id);
+    return { ...bizView(b), stats: C.stats(convs), products: cat?.products.filter((p) => p.available !== false).length || 0, lastCrawl: cat?.lastCrawl || null, crawling: running.has(b.id), health: health?.results?.find((r) => r.biz === b.id)?.level || null };
+  });
+  res.json({ publicUrl: PUBLIC_URL, mode: hasClaude() ? "ai" : "demo", storage: db.backend(), totals: C.stats(all), businesses, health: health ? { at: health.at, platform: health.platform } : null, events });
+}));
+app.post("/api/admin/businesses", wrap(async (req, res) => {
+  const { name, url, platform, plan } = req.body || {};
+  let u; try { u = new URL(String(url)); if (!/^https?:$/.test(u.protocol)) throw 0; } catch { return res.status(400).json({ error: "כתובת אתר לא תקינה" }); }
+  if (!String(name || "").trim()) return res.status(400).json({ error: "חסר שם עסק" });
+  let id = S.slug(req.body.id || u.hostname); while (S.getBusiness(id)) id += "-" + crypto.randomBytes(1).toString("hex");
+  const b = S.newBusiness({ id, name: String(name).trim().slice(0, 80), url: u.href, platform: String(platform || "custom").slice(0, 30), plan: String(plan || "trial").slice(0, 30) });
+  const password = S.newPassword(); b.portal.passHash = S.hashPassword(password);
+  await S.saveBusiness(b);
+  await C.logEvent("info", "business", `עסק חדש: ${b.name}`, b.id);
+  crawlSafe(b.id);
+  res.json({ biz: bizView(b), password });
+}));
+app.get("/api/admin/businesses/:id", wrap(async (req, res) => {
+  const b = S.getBusiness(req.params.id); if (!b) return res.status(404).json({ error: "not found" });
+  const convs = await C.listConvs({ biz: b.id }, 1000); const cat = S.loadCatalog(b.id); const h = await latestHealth();
+  res.json({ biz: bizView(b), stats: C.stats(convs), top: C.topQuestions(convs), convs: convs.slice(0, 50).map(convSummary), crawling: running.has(b.id),
+    catalog: cat ? { lastCrawl: cat.lastCrawl, pagesFetched: cat.pagesFetched, products: cat.products.filter((p) => p.available !== false).length, infoPages: cat.infoPages.length, changes: cat.recentChanges.slice(0, 20) } : null,
+    health: h?.results?.find((r) => r.biz === b.id) || null, events: await C.listEvents({ where: { biz: b.id }, limit: 40 }) });
+}));
+app.put("/api/admin/businesses/:id", wrap(async (req, res) => {
+  const b = S.getBusiness(req.params.id); if (!b) return res.status(404).json({ error: "not found" });
+  const body = req.body || {};
+  if (body.name) b.name = String(body.name).slice(0, 80);
+  if (body.url) { try { b.url = new URL(body.url).href; } catch { return res.status(400).json({ error: "כתובת לא תקינה" }); } }
+  if (["active", "paused"].includes(body.status)) b.status = body.status;
+  if (body.plan) b.plan = String(body.plan).slice(0, 30);
+  if (body.platform) b.platform = String(body.platform).slice(0, 30);
+  if (body.maxPages) b.maxPages = Math.min(20000, Math.max(10, Number(body.maxPages) || 1500));
+  applySettings(b, body);
+  await S.saveBusiness(b); res.json(bizView(b));
+}));
+app.post("/api/admin/businesses/:id/password", wrap(async (req, res) => {
+  const b = S.getBusiness(req.params.id); if (!b) return res.status(404).json({ error: "not found" });
+  const password = S.newPassword(); b.portal.passHash = S.hashPassword(password); await S.saveBusiness(b);
+  res.json({ password });
+}));
+app.post("/api/admin/businesses/:id/crawl", (req, res) => { if (!S.getBusiness(req.params.id)) return res.status(404).json({ error: "not found" }); crawlSafe(req.params.id); res.json({ started: true }); });
+app.post("/api/admin/businesses/:id/check", wrap(async (req, res) => { const b = S.getBusiness(req.params.id); if (!b) return res.status(404).json({ error: "not found" }); res.json(await checkBusiness(b)); }));
+app.delete("/api/admin/businesses/:id", wrap(async (req, res) => { await S.deleteBusiness(req.params.id); await C.logEvent("warn", "business", `עסק נמחק: ${req.params.id}`); res.json({ ok: true }); }));
+app.get("/api/admin/convs", wrap(async (req, res) => {
+  let list = (await C.listConvs(req.query.biz ? { biz: String(req.query.biz) } : null, 1000)).map(convSummary);
+  if (req.query.status) list = list.filter((c) => (req.query.status === "handoff" ? c.handoff : req.query.status === "errors" ? c.errors : req.query.status === "down" ? c.rating === "down" : c.status === req.query.status));
+  if (req.query.q) { const q = String(req.query.q); list = list.filter((c) => c.first.includes(q) || c.last?.text.includes(q)); }
+  res.json(list.slice(0, 300));
+}));
+app.get("/api/admin/convs/:id", wrap(async (req, res) => { const c = await C.getConv(req.params.id); c ? res.json(c) : res.status(404).json({ error: "not found" }); }));
+app.get("/api/admin/events", wrap(async (req, res) => res.json(await C.listEvents({ where: req.query.level ? { level: String(req.query.level) } : null, limit: 300 }))));
+app.get("/api/admin/health", wrap(async (req, res) => res.json(await latestHealth())));
+app.post("/api/admin/health/run", limiter("health", 4), wrap(async (req, res) => res.json(await runHealth())));
+// legacy
+app.post("/api/admin/crawl/:id", (req, res) => { crawlSafe(req.params.id); res.json({ started: true }); });
+
+// ---------------- pages ----------------
+const page = (f) => (req, res) => { res.set("Cache-Control", "no-store"); res.sendFile(path.join(S.ROOT, "public", f)); };
+app.get("/admin", page("admin.html"));
+app.get("/portal", page("portal.html"));
+app.get("/ui.css", (req, res) => res.sendFile(path.join(S.ROOT, "public", "ui.css")));
+app.get("/ui.js", (req, res) => res.sendFile(path.join(S.ROOT, "public", "ui.js")));
+app.get("/", page("index.html"));
+app.get("/demo", (req, res) => res.redirect("/demo-store/"));
+app.use("/demo-store", express.static(path.join(S.ROOT, "demo-store"), { extensions: ["html"] }));
+
+// Local-only test on a real site: a Tampermonkey script that shows the bubble on that business's site, only in your browser.
+app.get(["/test/:biz.user.js", "/shopbot-test.user.js"], (req, res) => {
+  const id = req.params.biz || "site";
   res.type("application/javascript").send(`// ==UserScript==
-// @name         ShopBot – בדיקה על אתר אמיתי (רק בדפדפן שלי)
-// @namespace    shopbot-test
-// @version      1.0
-// @description  מציג את בועת הצ'אט על האתר שנבחר לבדיקה, רק אצלך. לא משנה את האתר עצמו.
+// @name         ShopBot – בדיקה על ${id} (רק בדפדפן שלי)
+// @namespace    shopbot-test-${id}
+// @version      1.1
+// @description  מציג את הבוט על האתר של העסק, רק אצלך. לא משנה את האתר עצמו.
 // @match        *://*/*
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
 (async () => {
-  const API = ${JSON.stringify(origin)};
+  const API = ${JSON.stringify(PUBLIC_URL)};
   try {
-    const c = await (await fetch(API + "/api/client/site")).json();
+    const c = await (await fetch(API + "/api/client/${encodeURIComponent(id)}")).json();
     if (!c.host || !location.hostname.replace(/^www\\./, "").endsWith(c.host)) return;
     const s = document.createElement("script");
-    s.src = API + "/widget.js"; s.dataset.client = "site"; s.defer = true;
+    s.src = API + "/widget.js"; s.dataset.client = ${JSON.stringify(id)}; s.defer = true;
     document.body.appendChild(s);
   } catch (e) {}
 })();
 `);
 });
-app.use("/demo-store", express.static(path.join(ROOT, "demo-store"), { extensions: ["html"] }));
-app.get("/", (req, res) => res.sendFile(path.join(ROOT, "public", "index.html")));
 
-// ---- daily crawl scheduler ----
+app.use((err, req, res, next) => { console.error(err); C.logEvent("error", "server", `${req.method} ${req.path}: ${err.message}`).catch(() => {}); res.status(500).json({ error: "שגיאת שרת" }); });
+
+// ---------------- crawling + daily jobs ----------------
 const running = new Set();
 async function crawlSafe(id) {
   if (running.has(id)) return;
   running.add(id);
-  try {
-    await crawlClient(id);
-  } catch (e) {
-    console.error(`crawl ${id} failed:`, e.message);
-  } finally {
-    running.delete(id);
-  }
+  try { const r = await crawlClient(id); await C.logEvent("info", "crawl", `נסרק: ${r.products} מוצרים, ${r.infoPages} דפי מידע, ${r.changes.length} שינויים`, id); }
+  catch (e) { await C.logEvent("error", "crawl", e.message, id); }
+  finally { running.delete(id); }
 }
 let lastRunDay = null;
-setInterval(() => {
-  const now = new Date();
-  const day = now.toDateString();
-  if (now.getHours() === CRAWL_HOUR && lastRunDay !== day) {
-    lastRunDay = day;
-    for (const c of loadClients()) crawlSafe(c.id);
-  }
+setInterval(async () => {
+  const now = new Date(), day = now.toDateString();
+  if (now.getHours() !== DAILY_HOUR || lastRunDay === day) return;
+  lastRunDay = day;
+  for (const b of S.listBusinesses()) if (b.status === "active") await crawlSafe(b.id);
+  await runHealth().catch((e) => C.logEvent("error", "health", e.message));
 }, 60_000).unref();
 
+// The demo store lives on this server; its pages must point at our public address.
+function prepareDemo() {
+  const base = PUBLIC_URL + "/demo-store/";
+  const b = S.getBusiness("demo");
+  if (!b || b.url === base) return;
+  try { execFileSync(process.execPath, [path.join(S.ROOT, "scripts", "build-demo-store.js"), base], { stdio: "ignore" }); b.url = base; S.saveBusiness(b); } catch (e) { console.error("demo store build failed", e.message); }
+}
+
+await S.boot();
+prepareDemo();
 app.listen(PORT, () => {
-  console.log(`ShopBot on http://localhost:${PORT}  (mode: ${hasClaude() ? "Claude AI" : "demo, no API key"})`);
-  // First run: crawl clients that have no catalog yet.
-  setTimeout(() => {
-    for (const c of loadClients()) if (!loadCatalog(c.id)) crawlSafe(c.id);
-  }, 500);
+  console.log(`ShopBot on ${PUBLIC_URL}  (AI: ${hasClaude() ? "Claude" : "off, demo mode"}, storage: ${db.backend()})`);
+  if (!OWNER_PASSWORD) console.warn("ADMIN_PASSWORD is not set: the owner console is locked");
+  setTimeout(async () => {
+    for (const b of S.listBusinesses()) if (!S.loadCatalog(b.id) || b.id === "demo") await crawlSafe(b.id);
+    const h = await latestHealth();
+    if (!h || Date.now() - new Date(h.at).getTime() > 20 * 36e5) runHealth().catch(() => {});
+  }, 1500);
 });

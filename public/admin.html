@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>קונסולת מנהל · ShopBot</title><meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ui.css">
+</head><body><div id="root"></div>
+<dialog id="dlg"></dialog>
+<script type="module">
+import { $, esc, num, ago, when, api, toast, copy, statusPill, levelPill, thread, kpis, bars, loginScreen, shell, topbar } from "/ui.js";
+const root = $("#root"), dlg = $("#dlg");
+let O = null, ui = null;
+const PLATFORMS = { custom: "אתר מותאם", wordpress: "WordPress / WooCommerce", shopify: "Shopify", wix: "Wix", other: "אחר" };
+
+async function boot() {
+  try { O = await api("/api/admin/overview"); }
+  catch (e) {
+    if (!e.auth) { root.innerHTML = `<div class="login"><div class="card">${esc(e.message)}</div></div>`; return; }
+    return loginScreen(root, { title: "קונסולת מנהל", sub: "הניהול שלך: כל העסקים, הבריאות של המערכת וכל השיחות", fields: [{ name: "password", label: "סיסמת מנהל", type: "password", ac: "current-password" }], onSubmit: async (d) => { await api("/api/login", { method: "POST", body: { role: "owner", ...d } }); boot(); } });
+  }
+  ui = shell(root, { title: "ShopBot", sub: "קונסולת מנהל", nav: [{ id: "home", icon: "📊", label: "לוח בקרה" }, { id: "biz", icon: "🏪", label: "עסקים" }, { id: "convs", icon: "💬", label: "כל השיחות" }, { id: "health", icon: "🩺", label: "בדיקה יומית" }, { id: "events", icon: "📜", label: "יומן אירועים" }], who: "מנהל המערכת", onLogout: async () => { await api("/api/logout", { method: "POST" }); location.reload(); } });
+  addEventListener("hashchange", route); route();
+}
+async function refresh() { O = await api("/api/admin/overview"); }
+function route() {
+  const [id, arg] = (location.hash.slice(1) || "home").split("/");
+  ui.mark(id === "biz" ? "biz" : id);
+  ui.badge("home", O.totals.waiting);
+  ({ home, biz: () => (arg ? bizPage(arg) : bizList()), convs: () => convs(arg), health, events }[id] || home)(ui.view);
+}
+const platformBanners = () => [
+  O.storage !== "postgres" ? `<div class="banner warn">⚠️ האחסון זמני (קבצים על השרת): שיחות, עסקים והגדרות יימחקו כשהשרת מתעדכן או מופעל מחדש. צריך לחבר מסד נתונים (DATABASE_URL).</div>` : "",
+  O.mode !== "ai" ? `<div class="banner err">מפתח Claude לא מוגדר (ANTHROPIC_API_KEY). הבוטים עונים במצב בסיסי בלי AI.</div>` : "",
+].join("");
+
+// ---------- dashboard ----------
+function home(v) {
+  const t = O.totals, bs = O.businesses;
+  const bad = bs.filter((b) => b.health === "error").length, warn = bs.filter((b) => b.health === "warn").length;
+  v.innerHTML = topbar("לוח בקרה", `<button class="btn" id="add">+ עסק חדש</button>`) + platformBanners() +
+    kpis([[num(bs.filter((b) => b.status === "active").length), "עסקים פעילים"], [num(t.today), "שיחות היום"], [num(t.week), "שיחות ב-7 ימים"], [t.selfServe == null ? "—" : t.selfServe + "%", "נפתרו בלי נציג"], [num(t.waiting), "ממתינים לנציג עכשיו"], [bad ? `<span style="color:var(--err)">${bad}</span>` : warn ? `<span style="color:var(--warn)">${warn}</span>` : "0", "עסקים עם תקלות / אזהרות"]]) +
+    `<div class="card" style="margin-bottom:14px"><h2>עסקים<span class="sp"></span><a class="btn ghost sm" href="#biz">ניהול עסקים</a></h2>${bizTable(bs)}</div>
+     <div class="grid two"><div class="card"><h2>בדיקה יומית ${O.health ? `<span class="small muted">${ago(O.health.at)}</span>` : ""}<span class="sp"></span><a class="btn ghost sm" href="#health">פירוט</a></h2>${O.health ? `<div class="chk">${O.health.platform.map((c) => `<div><span class="dot ${c.level}"></span><b>${esc(c.label)}</b><span class="muted">${esc(c.detail)}</span></div>`).join("")}</div>` : `<div class="empty">עוד לא רצה</div>`}</div>
+     <div class="card"><h2>אירועים אחרונים<span class="sp"></span><a class="btn ghost sm" href="#events">ליומן</a></h2>${eventsTable(O.events.slice(0, 8))}</div></div>`;
+  $("#add").onclick = addBiz; wireBizRows(v);
+}
+function bizTable(bs) {
+  if (!bs.length) return `<div class="empty">עוד אין עסקים. הוסיפו את הראשון.</div>`;
+  return `<div class="tbl"><table><thead><tr><th>עסק</th><th>מצב</th><th>מוצרים</th><th>שיחות (7 ימים)</th><th>נפתרו בלי נציג</th><th>ממתינים</th><th>מותקן באתר</th><th>טוקנים</th></tr></thead><tbody>${bs.map((b) => `<tr class="click" data-b="${esc(b.id)}"><td><b>${esc(b.name)}</b> ${b.status !== "active" ? `<span class="pill warn">מושהה</span>` : ""}<div class="small muted" dir="ltr" style="text-align:right">${esc(b.url)}</div></td><td>${levelPill(b.health)}</td><td>${b.crawling ? `<span class="pill brand">סורק…</span>` : num(b.products)}</td><td>${num(b.stats.week)}</td><td>${b.stats.selfServe == null ? "—" : b.stats.selfServe + "%"}</td><td>${b.stats.waiting ? `<span class="pill err">${b.stats.waiting}</span>` : "0"}</td><td>${b.lastSeen ? `<span class="pill ok">${ago(b.lastSeen.at)}</span>` : `<span class="pill">עוד לא</span>`}</td><td class="muted">${num(b.stats.tokens)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+const wireBizRows = (v) => v.querySelectorAll("[data-b]").forEach((r) => (r.onclick = () => (location.hash = "biz/" + r.dataset.b)));
+function eventsTable(list) {
+  if (!list.length) return `<div class="empty">אין אירועים</div>`;
+  const L = { error: ["שגיאה", "err"], warn: ["אזהרה", "warn"], info: ["מידע", ""] };
+  return `<div class="tbl"><table><tbody>${list.map((e) => `<tr><td style="white-space:nowrap" class="small muted">${ago(e.at)}</td><td><span class="pill ${L[e.level]?.[1]}">${L[e.level]?.[0] || e.level}</span></td><td>${e.biz ? `<a href="#biz/${esc(e.biz)}">${esc(e.biz)}</a> · ` : ""}${esc(e.msg)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+// ---------- businesses ----------
+function bizList() { const v = ui.view; v.innerHTML = topbar("עסקים", `<button class="btn" id="add">+ עסק חדש</button>`) + platformBanners() + `<div class="card">${bizTable(O.businesses)}</div>`; $("#add").onclick = addBiz; wireBizRows(v); }
+function addBiz() {
+  dlg.innerHTML = `<form method="dialog" id="nf"><h2 style="margin-top:0">עסק חדש</h2>
+    <label class="f"><span>שם העסק</span><input type="text" name="name" required></label>
+    <label class="f"><span>כתובת האתר</span><input type="url" name="url" placeholder="https://www.example.co.il/" dir="ltr" required></label>
+    <label class="f"><span>פלטפורמה</span><select name="platform">${Object.entries(PLATFORMS).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+    <label class="f"><span>חבילה</span><select name="plan"><option value="trial">ניסיון</option><option value="basic">בסיסית</option><option value="pro">מקצועית</option></select></label>
+    <div class="err-t"></div><div class="row"><button class="btn" value="ok">יצירה וסריקה</button><button class="btn ghost" value="cancel" formnovalidate>ביטול</button></div></form>`;
+  dlg.showModal();
+  $("#nf").onsubmit = async (e) => {
+    if (e.submitter?.value === "cancel") return;
+    e.preventDefault();
+    try {
+      const r = await api("/api/admin/businesses", { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
+      showCreds(r.biz.id, r.password, true); await refresh();
+    } catch (err) { $(".err-t", dlg).textContent = err.message; }
+  };
+}
+function showCreds(id, password, isNew) {
+  const text = `כניסה לפורטל: ${location.origin}/portal\nמזהה עסק: ${id}\nסיסמה: ${password}`;
+  dlg.innerHTML = `<h2 style="margin-top:0">${isNew ? "העסק נוצר ✓" : "סיסמה חדשה"}</h2><p>אלה פרטי הכניסה של העסק לפורטל שלו. <b>הסיסמה מוצגת רק עכשיו</b>, אז שמרו ושלחו אותה לעסק.</p><pre>${esc(text)}</pre><div class="row"><button class="btn" id="cp">העתקה</button><button class="btn ghost" id="cl">${isNew ? "לעמוד העסק" : "סגירה"}</button></div>${isNew ? `<p class="small muted">הסריקה של האתר התחילה ברקע.</p>` : ""}`;
+  if (!dlg.open) dlg.showModal();
+  $("#cp").onclick = () => copy(text);
+  $("#cl").onclick = () => { dlg.close(); location.hash = "biz/" + id; route(); };
+}
+async function bizPage(id, tab = "overview") {
+  const v = ui.view;
+  let d; try { d = await api("/api/admin/businesses/" + id); } catch (e) { v.innerHTML = topbar("עסק") + `<div class="card">${esc(e.message)}</div>`; return; }
+  const b = d.biz, s = d.stats;
+  const tabs = [["overview", "סקירה"], ["convs", "שיחות"], ["settings", "הגדרות"], ["access", "פורטל וגישה"], ["install", "התקנה ובדיקה"], ["log", "יומן"]];
+  v.innerHTML = topbar(`${esc(b.name)} ${levelPill(d.health?.level)}`, `<a class="btn ghost" href="/portal?biz=${encodeURIComponent(b.id)}" target="_blank">פתיחת הפורטל של העסק ↗</a><button class="btn ghost" id="crawl" ${d.crawling ? "disabled" : ""}>${d.crawling ? "סורק…" : "סריקה עכשיו"}</button>`) +
+    `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-t="${k}" aria-selected="${k === tab}">${l}</button>`).join("")}</div><div id="tp"></div>`;
+  v.querySelectorAll("[data-t]").forEach((x) => (x.onclick = () => bizPage(id, x.dataset.t)));
+  $("#crawl").onclick = async () => { await api(`/api/admin/businesses/${id}/crawl`, { method: "POST" }); toast("הסריקה התחילה"); bizPage(id, tab); };
+  const tp = $("#tp");
+  if (tab === "overview") {
+    tp.innerHTML = kpis([[num(s.total), "שיחות"], [num(s.week), "ב-7 ימים"], [s.selfServe == null ? "—" : s.selfServe + "%", "נפתרו בלי נציג"], [num(s.handoffs), "ביקשו נציג"], [num(d.catalog?.products), "מוצרים"], [num(s.tokens), "טוקנים"]]) +
+      `<div class="grid two"><div class="card"><h2>בדיקת תקינות<span class="sp"></span><button class="btn ghost sm" id="chk">בדיקה עכשיו</button></h2><div id="hc">${checks(d.health)}</div></div><div class="card"><h2>על מה שואלים</h2>${bars(d.top)}</div>
+      <div class="card"><h2>הגדרות עיקריות</h2><table><tbody><tr><td class="muted">מזהה</td><td dir="ltr" style="text-align:right">${esc(b.id)}</td></tr><tr><td class="muted">אתר</td><td><a href="${esc(b.url)}" target="_blank" rel="noopener" dir="ltr">${esc(b.url)}</a></td></tr><tr><td class="muted">סטטוס</td><td>${b.status === "active" ? `<span class="pill ok">פעיל</span>` : `<span class="pill warn">מושהה</span>`}</td></tr><tr><td class="muted">חבילה</td><td>${esc(b.plan)}</td></tr><tr><td class="muted">מעבר לנציג</td><td>${b.handoff.enabled ? `<span class="pill brand">פעיל</span>` : `<span class="pill">כבוי</span>`}</td></tr><tr><td class="muted">נוצר</td><td>${when(b.createdAt)}</td></tr><tr><td class="muted">נראה באתר</td><td>${b.lastSeen ? `${ago(b.lastSeen.at)} · ${esc(b.lastSeen.host)}` : "עוד לא"}</td></tr></tbody></table></div></div>`;
+    $("#chk").onclick = async (e) => { e.target.disabled = true; $("#hc").innerHTML = checks(await api(`/api/admin/businesses/${id}/check`, { method: "POST" })); e.target.disabled = false; };
+  } else if (tab === "convs") {
+    tp.innerHTML = `<div class="card">${convTable(d.convs)}</div>`;
+    tp.querySelectorAll("[data-c]").forEach((r) => (r.onclick = () => (location.hash = "convs/" + r.dataset.c)));
+  } else if (tab === "settings") {
+    tp.innerHTML = `<form class="card" id="sf" style="max-width:720px"><label class="f"><span>שם</span><input type="text" name="name" value="${esc(b.name)}"></label><label class="f"><span>כתובת האתר</span><input type="url" name="url" value="${esc(b.url)}" dir="ltr"></label>
+      <div class="row"><label class="f" style="flex:1"><span>סטטוס</span><select name="status"><option value="active" ${b.status === "active" ? "selected" : ""}>פעיל</option><option value="paused" ${b.status !== "active" ? "selected" : ""}>מושהה (הבוט לא מוצג)</option></select></label>
+      <label class="f" style="flex:1"><span>חבילה</span><select name="plan">${["trial", "basic", "pro"].map((p) => `<option ${b.plan === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+      <label class="f" style="flex:1"><span>פלטפורמה</span><select name="platform">${Object.entries(PLATFORMS).map(([k, l]) => `<option value="${k}" ${b.platform === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="f" style="flex:1"><span>מקסימום עמודים לסריקה</span><input type="number" name="maxPages" value="${b.maxPages}"></label></div>
+      <div class="row"><button class="btn">שמירה</button><span class="grow" style="flex:1"></span><button type="button" class="btn danger" id="del">מחיקת העסק</button></div>
+      <p class="small muted">הגדרות הבוט (שם, צבע, פתיחה, מעבר לנציג) נמצאות בפורטל של העסק.</p></form>`;
+    $("#sf").onsubmit = async (e) => { e.preventDefault(); await api("/api/admin/businesses/" + id, { method: "PUT", body: Object.fromEntries(new FormData(e.target)) }); toast("נשמר ✓"); await refresh(); };
+    $("#del").onclick = async () => { if (prompt(`למחוק לצמיתות את "${b.name}"? הקלידו את המזהה ${b.id} לאישור`) !== b.id) return; await api("/api/admin/businesses/" + id, { method: "DELETE" }); await refresh(); location.hash = "biz"; };
+  } else if (tab === "access") {
+    tp.innerHTML = `<div class="card" style="max-width:720px"><h2>הכניסה של העסק לפורטל שלו</h2><table><tbody><tr><td class="muted">כתובת</td><td><a href="/portal" target="_blank">${location.origin}/portal</a></td></tr><tr><td class="muted">מזהה עסק</td><td dir="ltr" style="text-align:right"><b>${esc(b.id)}</b></td></tr><tr><td class="muted">סיסמה</td><td>${b.hasPassword ? "מוגדרת (מוצפנת, אי אפשר לראות אותה)" : `<span class="pill warn">אין</span>`}</td></tr></tbody></table>
+      <div class="row" style="margin-top:12px"><button class="btn" id="pw">${b.hasPassword ? "איפוס סיסמה" : "יצירת סיסמה"}</button><a class="btn ghost" href="/portal?biz=${encodeURIComponent(b.id)}" target="_blank">כניסה לפורטל בתור מנהל ↗</a></div><p class="small muted">איפוס סיסמה מנתק את מי שמחובר עכשיו לפורטל של העסק.</p></div>`;
+    $("#pw").onclick = async () => { if (b.hasPassword && !confirm("ליצור סיסמה חדשה? הישנה תפסיק לעבוד.")) return; const r = await api(`/api/admin/businesses/${id}/password`, { method: "POST" }); showCreds(id, r.password, false); };
+  } else if (tab === "install") {
+    const tag = `<script src="${O.publicUrl}/widget.js" data-client="${b.id}" defer><\/script>`;
+    tp.innerHTML = `<div class="card" style="max-width:820px"><h2>שורת הקוד לאתר של העסק</h2><pre>${esc(tag)}</pre><button class="btn sm" id="cp">העתקה</button>
+      <h2 style="margin-top:20px">בדיקה לפני התקנה (רק בדפדפן שלך)</h2><ol><li>מתקינים בכרום את התוסף Tampermonkey.</li><li>פותחים את <a href="/test/${encodeURIComponent(b.id)}.user.js" target="_blank">סקריפט הבדיקה של ${esc(b.name)}</a> ולוחצים Install.</li><li>נכנסים ל-<a href="${esc(b.url)}" target="_blank" rel="noopener">אתר העסק</a>: הבוט מופיע רק אצלך, בלי לגעת באתר.</li></ol></div>`;
+    $("#cp").onclick = () => copy(tag);
+  } else if (tab === "log") {
+    tp.innerHTML = `<div class="card">${eventsTable(d.events)}</div>`;
+  }
+}
+const checks = (h) => (h ? `<div class="chk">${h.checks.map((c) => `<div><span class="dot ${c.level}"></span><b>${esc(c.label)}</b><span class="muted">${esc(c.detail)}</span></div>`).join("")}</div><p class="small muted">נבדק ${ago(h.at)}</p>` : `<div class="empty">עוד לא נבדק</div>`);
+const nameOf = (id) => O.businesses.find((b) => b.id === id)?.name || id;
+function convTable(list, withBiz) {
+  if (!list.length) return `<div class="empty">אין שיחות</div>`;
+  return `<div class="tbl"><table><thead><tr><th>מתי</th>${withBiz ? "<th>עסק</th>" : ""}<th>שאלה ראשונה</th><th>הודעות</th><th>סטטוס</th><th></th></tr></thead><tbody>${list.map((c) => `<tr class="click" data-c="${c.id}"><td class="small muted" style="white-space:nowrap">${ago(c.started)}</td>${withBiz ? `<td>${esc(nameOf(c.biz))}</td>` : ""}<td>${esc(c.first || "—")}</td><td>${c.count}</td><td>${statusPill(c.status)}</td><td>${c.errors ? `<span class="pill err">${c.errors} שגיאות</span>` : ""}${c.rating === "down" ? " 👎" : c.rating === "up" ? " 👍" : ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+// ---------- all conversations ----------
+async function convs(openId) {
+  const v = ui.view;
+  if (openId) {
+    const c = await api("/api/admin/convs/" + openId);
+    v.innerHTML = topbar(`שיחה · ${esc(nameOf(c.biz))}`, `<a class="btn ghost" href="#convs">חזרה לרשימה</a>`) + `<div class="card"><h2>${statusPill(c.status)} <span class="small muted">${when(c.started)} · ${num((c.usage?.input || 0) + (c.usage?.output || 0))} טוקנים</span></h2>${c.page ? `<p class="small muted">עמוד: <a href="${esc(c.page)}" target="_blank" rel="noopener" dir="ltr">${esc(c.page.slice(0, 90))}</a></p>` : ""}<div class="thread">${thread(c)}</div></div>`;
+    return;
+  }
+  v.innerHTML = topbar("כל השיחות", `<select id="b" style="max-width:200px"><option value="">כל העסקים</option>${O.businesses.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}</select><select id="s" style="max-width:180px"><option value="">הכול</option><option value="handoff">ביקשו נציג</option><option value="waiting">ממתינים עכשיו</option><option value="errors">עם שגיאות</option><option value="down">דירוג שלילי</option></select><input type="search" id="q" placeholder="חיפוש" style="max-width:200px">`) + `<div class="card" id="cl"></div>`;
+  const load = async () => {
+    const p = new URLSearchParams(); if ($("#b").value) p.set("biz", $("#b").value); if ($("#s").value) p.set("status", $("#s").value); if ($("#q").value.trim()) p.set("q", $("#q").value.trim());
+    $("#cl").innerHTML = convTable(await api("/api/admin/convs?" + p), true);
+    $("#cl").querySelectorAll("[data-c]").forEach((r) => (r.onclick = () => (location.hash = "convs/" + r.dataset.c)));
+  };
+  $("#b").onchange = $("#s").onchange = load; $("#q").oninput = load; load();
+}
+
+// ---------- daily health ----------
+async function health(v) {
+  const h = await api("/api/admin/health");
+  v.innerHTML = topbar("בדיקה יומית", `<button class="btn" id="run">הרצת בדיקה עכשיו</button>`) +
+    `<p class="muted">כל לילה המערכת בודקת כל עסק: האתר עולה, הקטלוג עדכני, החיפוש מוצא מוצרים, הבוט מותקן ונטען אצל לקוחות, ואין שגיאות בשיחות. כל תקלה נרשמת גם ביומן האירועים.</p>` +
+    (h ? `<div class="card" style="margin-bottom:14px"><h2>המערכת <span class="small muted">${when(h.at)}</span></h2>${checks({ ...h, checks: h.platform })}</div>${h.results.map((r) => `<div class="card" style="margin-bottom:14px"><h2><a href="#biz/${esc(r.biz)}">${esc(nameOf(r.biz))}</a> ${levelPill(r.level)}</h2>${checks(r)}</div>`).join("")}` : `<div class="card empty">הבדיקה עוד לא רצה</div>`);
+  $("#run").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "בודק…"; await api("/api/admin/health/run", { method: "POST" }); await refresh(); health(v); };
+}
+async function events(v) {
+  v.innerHTML = topbar("יומן אירועים", `<select id="l" style="max-width:160px"><option value="">הכול</option><option value="error">שגיאות</option><option value="warn">אזהרות</option><option value="info">מידע</option></select>`) + `<div class="card" id="el"></div>`;
+  const load = async () => ($("#el").innerHTML = eventsTable(await api("/api/admin/events" + ($("#l").value ? "?level=" + $("#l").value : ""))));
+  $("#l").onchange = load; load();
+}
+boot();
+</script></body></html>

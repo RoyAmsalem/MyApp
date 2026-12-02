@@ -305,7 +305,7 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
     infoPages: [...infoPages.values()],
     recentChanges: [...changes, ...(prev?.recentChanges || [])].slice(0, 200),
   };
-  saveCatalog(catalog);
+  await saveCatalog(catalog);
   log(
     `[${clientId}] done: ${pagesFetched} pages, ${products.size} products, ${infoPages.size} info pages, ${changes.length} changes`
   );

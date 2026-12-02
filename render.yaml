@@ -1,4 +1,4 @@
-# One-click deploy on Render (Blueprint). Secrets are entered in the Render dashboard, never here.
+# One-click deploy on Render (Blueprint). Secrets are typed in the Render dashboard, never stored here.
 services:
   - type: web
     name: shopbot
@@ -7,11 +7,15 @@ services:
     autoDeploy: true
     healthCheckPath: /
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: ANTHROPIC_API_KEY   # Claude key: the bot's brain
         sync: false
-      - key: ADMIN_TOKEN
+      - key: DATABASE_URL        # Postgres (e.g. Neon): keeps businesses, chats and settings across restarts
+        sync: false
+      - key: ADMIN_PASSWORD      # the owner's password for /admin
+        sync: false
+      - key: SESSION_SECRET      # signs login cookies
         generateValue: true
-      - key: TEST_SITE_URL
+      - key: TEST_SITE_URL       # optional: a real site to test on (created as business "site")
         sync: false
       - key: TEST_SITE_NAME
         sync: false

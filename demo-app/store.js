@@ -488,13 +488,16 @@ export function avatarSrc() {
 }
 
 export function boot() {
-  $("#catnav").innerHTML = CATEGORIES.map((c) => `<a href="#c-${c.key}">${esc(c.name)}</a>`).join("") + `<a href="#deals" class="hot">מבצעים</a><a href="#insights" class="ins">📊 תובנות לבעל החנות</a>`;
+  $("#catnav").innerHTML = CATEGORIES.map((c) => `<a href="#c-${c.key}">${esc(c.name)}</a>`).join("") + `<a href="#deals" class="hot">מבצעים</a>`;
   $("#footer-info").innerHTML = INFO_PAGES.map((p) => `<a href="#info-${p.key}">${esc(p.title)}</a>`).join("");
   document.addEventListener("click", onClick);
   document.addEventListener("change", onChange);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#cart").hidden) closeCart(); });
   window.addEventListener("hashchange", route);
+  // The customer sees only the store and the assistant. The staff screens (#console, #inbox) are not linked from here.
   const sw = document.createElement("nav");
+  sw.hidden = !/^#(console|inbox|biz|guide)/.test(location.hash);
+  window.addEventListener("hashchange", () => { if (/^#(console|inbox|biz|guide)/.test(location.hash)) sw.hidden = false; });
   sw.className = "mode-sw";
   sw.setAttribute("aria-label", "מעבר בין מסכי הדמו");
   sw.innerHTML = `<a href="#" data-mode="store">🛍️ חנות</a><a href="#inbox" data-mode="inbox">🎧 נציג<span class="cnt" id="mode-inbox-badge" hidden>0</span></a><a href="#console" data-mode="console">📊 ניהול</a>`;

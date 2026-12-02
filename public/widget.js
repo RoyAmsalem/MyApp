@@ -1,254 +1,169 @@
-/* ShopBot embeddable chat widget.
- * Usage on any site:
- *   <script src="https://YOUR-SERVER/widget.js" data-client="CLIENT_ID" defer></script>
- * Optional: data-color="#0a7cff" data-position="left|right" data-title="..." data-greeting="..."
+/* ShopBot chat widget – the only thing a store's customer ever sees.
+ * On any site:  <script src="https://YOUR-SERVER/widget.js" data-client="BUSINESS_ID" defer></script>
+ * Name, color, greeting and hand-off come from the business's settings in its portal.
+ * Optional overrides: data-color, data-position="left|right", data-title, data-greeting.
  */
 (function () {
   if (window.__shopbotLoaded) return;
   window.__shopbotLoaded = true;
 
-  // Config comes from the <script data-*> attributes, or from window.ShopBotConfig
-  // (used by the offline preview, where `local` answers instead of the server).
-  var cfg = window.ShopBotConfig || {};
+  var cfg = window.ShopBotConfig || {}; // the offline preview passes { client, local(history) }
   var script = document.currentScript || document.querySelector('script[src*="widget.js"][data-client]');
   if (!script && !cfg.client) return;
-  var attr = function (name) { return script && script.getAttribute ? script.getAttribute("data-" + name) : null; };
+  var attr = function (n) { return script && script.getAttribute ? script.getAttribute("data-" + n) : null; };
   var API = script && script.src ? new URL(script.src).origin : "";
   var CLIENT = cfg.client || attr("client");
   var LOCAL = typeof cfg.local === "function" ? cfg.local : null;
-  var COLOR = cfg.color || attr("color") || "#0a66c2";
-  var SIDE = (cfg.position || attr("position")) === "right" ? "right" : "left";
-  var TITLE = cfg.title || attr("title") || "עוזר קניות חכם";
-  var GREETING =
-    cfg.greeting || attr("greeting") ||
-    "היי! 👋 אני כאן כדי לעזור לך למצוא את המוצר המתאים. מה מחפשים היום?";
-  var STORE_KEY = "shopbot:" + CLIENT;
+  var KEY = "shopbot:" + CLIENT;
 
-  var history = [];
-  try {
-    history = JSON.parse(sessionStorage.getItem(STORE_KEY) || "[]");
-  } catch (e) {}
-  function persist() {
-    try {
-      sessionStorage.setItem(STORE_KEY, JSON.stringify(history.slice(-30)));
-    } catch (e) {}
-  }
+  var state = { conv: null, n: 0, status: "bot", msgs: [] };
+  try { var saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (saved && saved.msgs) state = saved; } catch (e) {}
+  function persist() { try { state.msgs = state.msgs.slice(-60); sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 
-  var host = document.createElement("div");
-  host.style.cssText = "position:fixed;z-index:2147483000;bottom:0;" + SIDE + ":0;";
-  document.body.appendChild(host);
-  var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+  function start(server) {
+    if (server && server.active === false) return; // paused by the business
+    var bot = (server && server.bot) || {};
+    var COLOR = attr("color") || cfg.color || bot.color || "#4f46e5";
+    var SIDE = (attr("position") || cfg.position || bot.position) === "right" ? "right" : "left";
+    var NAME = bot.name || "נוי";
+    var TITLE = attr("title") || cfg.title || NAME;
+    var GREETING = attr("greeting") || cfg.greeting || bot.greeting || "היי! 👋 איך אפשר לעזור?";
 
-  root.innerHTML =
-    "<style>" +
-    ":host{all:initial}" +
-    "*{box-sizing:border-box;font-family:Assistant,Rubik,Arial,sans-serif}" +
-    "[hidden]{display:none!important}" +
-    ".btn{position:fixed;bottom:20px;" + SIDE + ":20px;width:60px;height:60px;border-radius:50%;border:0;background:" + COLOR + ";color:#fff;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center}" +
-    ".btn svg{width:28px;height:28px}" +
-    ".panel{position:fixed;bottom:92px;" + SIDE + ":20px;width:380px;max-width:calc(100vw - 32px);height:560px;max-height:calc(100vh - 120px);background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:none;flex-direction:column;overflow:hidden;direction:rtl}" +
-    ".panel.open{display:flex}" +
-    ".head{background:" + COLOR + ";color:#fff;padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}" +
-    ".head button{background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1}" +
-    ".head .tools{display:flex;gap:6px;align-items:center}" +
-    ".head .spk{font-size:13px;border:1px solid rgba(255,255,255,.6);border-radius:14px;padding:3px 10px;font-weight:600}" +
-    ".head .spk[aria-pressed=false]{opacity:.65}" +
-    ".mic{border:1px solid #d0d5db;background:#fff;border-radius:50%;width:42px;height:42px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#444;flex-shrink:0}" +
-    ".mic.on{background:#e5484d;border-color:#e5484d;color:#fff}" +
-    ".mic svg{width:20px;height:20px}" +
-    ".msgs{flex:1;overflow-y:auto;padding:12px;background:#f5f7fa;display:flex;flex-direction:column;gap:8px}" +
-    ".m{max-width:85%;padding:9px 12px;border-radius:14px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;color:#1a1a1a}" +
-    ".u{align-self:flex-start;background:" + COLOR + ";color:#fff;border-bottom-right-radius:4px}" +
-    ".a{align-self:flex-end;background:#fff;border:1px solid #e3e6ea;border-bottom-left-radius:4px}" +
-    ".a a{color:" + COLOR + "}" +
-    ".cards{align-self:stretch;display:flex;flex-direction:column;gap:6px}" +
-    ".card{display:flex;gap:10px;background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:8px;text-decoration:none;color:#1a1a1a;align-items:center}" +
-    ".card:hover{border-color:" + COLOR + "}" +
-    ".card img{width:64px;height:64px;object-fit:contain;border-radius:8px;background:#fafafa;flex-shrink:0}" +
-    ".card .n{font-size:13.5px;font-weight:600;line-height:1.35}" +
-    ".card .p{font-size:15px;font-weight:700;color:" + COLOR + ";margin-top:3px}" +
-    ".typing{align-self:flex-end;color:#888;font-size:13px;padding:4px 8px}" +
-    "form{display:flex;gap:8px;padding:10px;border-top:1px solid #e3e6ea;background:#fff}" +
-    "input{flex:1;border:1px solid #d0d5db;border-radius:22px;padding:10px 14px;font-size:15px;outline:none;direction:rtl}" +
-    "input:focus{border-color:" + COLOR + "}" +
-    "form button{border:0;background:" + COLOR + ";color:#fff;border-radius:22px;padding:0 16px;font-size:15px;cursor:pointer}" +
-    "form button:disabled{opacity:.5}" +
-    ".sugg{display:flex;flex-wrap:wrap;gap:6px;align-self:flex-end}" +
-    ".sugg button{border:1px solid " + COLOR + ";color:" + COLOR + ";background:#fff;border-radius:16px;padding:5px 11px;font-size:13px;cursor:pointer}" +
-    ".foot{font-size:11px;color:#999;text-align:center;padding:0 0 6px;background:#fff}" +
-    "</style>" +
-    '<button class="btn" aria-label="פתח צ\'אט"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.4 1.1 4.6 3 6.2L4 22l4.6-2.3c1.1.3 2.2.5 3.4.5 5.5 0 10-3.9 10-8.6S17.5 3 12 3z"/></svg></button>' +
-    '<div class="panel" role="dialog" aria-label="' + TITLE + '">' +
-    '<div class="head"><span>' + TITLE + '</span><span class="tools"><button class="spk" type="button" aria-pressed="true" hidden>🔊 קול</button><button class="x" aria-label="סגור">×</button></span></div>' +
-    '<div class="msgs"></div>' +
-    '<form><button class="mic" type="button" aria-label="דברו במקום להקליד" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2z"/></svg></button><input placeholder="כתבו כאן מה אתם מחפשים..." maxlength="500" /><button type="submit">שלח</button></form>' +
-    '<div class="foot">התשובות נוצרות אוטומטית ועשויות להכיל טעויות</div>' +
-    "</div>";
+    var host = document.createElement("div");
+    host.style.cssText = "position:fixed;z-index:2147483000;bottom:0;" + SIDE + ":0;";
+    document.body.appendChild(host);
+    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+    root.innerHTML =
+      "<style>" +
+      ":host{all:initial}*{box-sizing:border-box;font-family:Rubik,Assistant,'Segoe UI',Arial,sans-serif}[hidden]{display:none!important}" +
+      ".btn{position:fixed;bottom:20px;" + SIDE + ":20px;width:62px;height:62px;border-radius:50%;border:0;cursor:pointer;padding:0;background:radial-gradient(circle at 32% 28%,#fff8 0,#fff0 38%)," + COLOR + ";box-shadow:0 10px 28px " + COLOR + "66,0 2px 6px #0003;display:grid;place-items:center;transition:transform .2s}" +
+      ".btn:hover{transform:scale(1.06)}.btn:focus-visible{outline:3px solid " + COLOR + "88;outline-offset:3px}" +
+      ".eyes{display:flex;gap:9px}.eyes i{width:8px;height:12px;border-radius:6px;background:#fff;animation:blink 5s infinite}" +
+      "@keyframes blink{0%,94%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}" +
+      ".badge{position:absolute;top:-2px;" + (SIDE === "left" ? "right" : "left") + ":-2px;width:14px;height:14px;border-radius:50%;background:#ef4444;border:2px solid #fff}" +
+      ".panel{position:fixed;bottom:94px;" + SIDE + ":20px;width:380px;max-width:calc(100vw - 32px);height:580px;max-height:calc(100vh - 120px);background:#fff;border-radius:20px;box-shadow:0 18px 50px #0003;display:none;flex-direction:column;overflow:hidden;direction:rtl;color:#111827}" +
+      ".panel.open{display:flex;animation:up .22s ease-out}@keyframes up{from{opacity:0;transform:translateY(12px)}}" +
+      "@media(max-width:480px){.panel{inset:0;width:auto;max-width:none;height:auto;max-height:none;border-radius:0}.panel.open~.btn{display:none}}" +
+      ".head{background:" + COLOR + ";color:#fff;padding:14px 16px;display:flex;gap:10px;align-items:center}" +
+      ".av{width:36px;height:36px;border-radius:50%;background:#ffffff33;display:grid;place-items:center;flex-shrink:0}.av .eyes{gap:6px}.av .eyes i{width:5px;height:8px}" +
+      ".ttl{flex:1;min-width:0}.ttl b{display:block;font-size:15.5px}.ttl small{font-size:12px;opacity:.85}" +
+      ".x{background:none;border:0;color:#fff;font-size:24px;cursor:pointer;line-height:1;width:34px;height:34px;border-radius:50%}.x:hover{background:#ffffff22}" +
+      ".msgs{flex:1;overflow-y:auto;padding:14px;background:#f6f7fb;display:flex;flex-direction:column;gap:8px}" +
+      ".m{max-width:86%;padding:9px 13px;border-radius:16px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word}" +
+      ".u{align-self:flex-start;background:" + COLOR + ";color:#fff;border-bottom-right-radius:5px}" +
+      ".a{align-self:flex-end;background:#fff;border:1px solid #e5e7eb;border-bottom-left-radius:5px}.a a{color:" + COLOR + "}" +
+      ".h{align-self:flex-end;background:#ecfdf5;border:1px solid #a7f3d0;border-bottom-left-radius:5px}.h small{display:block;color:#047857;font-size:11.5px;font-weight:600;margin-bottom:2px}" +
+      ".sys{align-self:center;font-size:12px;color:#6b7280;background:#eef0f4;border-radius:10px;padding:3px 10px}" +
+      ".cards{align-self:stretch;display:flex;flex-direction:column;gap:6px}" +
+      ".card{display:flex;gap:10px;background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:8px;text-decoration:none;color:#111827;align-items:center}.card:hover{border-color:" + COLOR + "}" +
+      ".card img{width:62px;height:62px;object-fit:contain;border-radius:10px;background:#fafafa;flex-shrink:0}" +
+      ".card .n{font-size:13.5px;font-weight:600;line-height:1.35}.card .p{font-size:15px;font-weight:700;color:" + COLOR + ";margin-top:3px}" +
+      ".typing{align-self:flex-end;display:flex;gap:4px;padding:10px 12px;background:#fff;border:1px solid #e5e7eb;border-radius:14px}.typing i{width:6px;height:6px;border-radius:50%;background:#9ca3af;animation:d 1s infinite}.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}@keyframes d{50%{transform:translateY(-4px);opacity:.5}}" +
+      ".rate{align-self:flex-end;display:flex;gap:4px}.rate button{border:1px solid #e5e7eb;background:#fff;border-radius:12px;padding:2px 8px;cursor:pointer;font-size:13px}.rate button[aria-pressed=true]{border-color:" + COLOR + ";background:" + COLOR + "18}" +
+      "form{display:flex;gap:8px;padding:10px;border-top:1px solid #e5e7eb;background:#fff}" +
+      "input{flex:1;border:1px solid #d1d5db;border-radius:22px;padding:11px 15px;font-size:15px;outline:none;direction:rtl;min-width:0}input:focus{border-color:" + COLOR + "}" +
+      "form button{border:0;background:" + COLOR + ";color:#fff;border-radius:50%;width:44px;height:44px;cursor:pointer;display:grid;place-items:center;flex-shrink:0}form button:disabled{opacity:.45}form button svg{width:20px;height:20px}" +
+      ".foot{font-size:11px;color:#9ca3af;text-align:center;padding:0 0 7px;background:#fff}" +
+      "</style>" +
+      '<div class="panel" role="dialog" aria-label="' + esc(TITLE) + '">' +
+      '<div class="head"><div class="av"><span class="eyes"><i></i><i></i></span></div><div class="ttl"><b>' + esc(TITLE) + '</b><small class="sub">עונה מיד</small></div><button class="x" aria-label="סגירה">×</button></div>' +
+      '<div class="msgs" aria-live="polite"></div>' +
+      '<form><input placeholder="כתבו כאן…" maxlength="1000" aria-label="הודעה" /><button type="submit" aria-label="שליחה"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5 3 10l12 2-12 2z"/></svg></button></form>' +
+      '<div class="foot">תשובות אוטומטיות של ' + esc(NAME) + ' · ייתכנו טעויות</div></div>' +
+      '<button class="btn" aria-label="צ\'אט עם ' + esc(NAME) + '"><span class="eyes"><i></i><i></i></span><span class="badge" hidden></span></button>';
 
-  var $ = function (s) { return root.querySelector(s); };
-  var panel = $(".panel"), msgs = $(".msgs"), form = $("form"), input = $("input"), sendBtn = $("form button");
+    var $ = function (s) { return root.querySelector(s); };
+    var panel = $(".panel"), msgs = $(".msgs"), form = $("form"), input = $("input"), sendBtn = $("form button"), sub = $(".sub"), badge = $(".badge");
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
-  }
-  function linkify(s) {
-    return esc(s)
-      .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-      .replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">קישור</a>');
-  }
-  function addMsg(role, text) {
-    var d = document.createElement("div");
-    d.className = "m " + (role === "user" ? "u" : "a");
-    d.innerHTML = role === "user" ? esc(text) : linkify(text);
-    msgs.appendChild(d);
-    msgs.scrollTop = msgs.scrollHeight;
-  }
-  function safeUrl(u) {
-    try {
-      var x = new URL(u, location.href);
-      return x.protocol === "http:" || x.protocol === "https:" ? x.href : "#";
-    } catch (e) { return "#"; }
-  }
-  function safeImg(u) {
-    if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml)[;,]/i.test(u || "")) return u;
-    try {
-      var x = new URL(u, location.href);
-      return x.protocol === "http:" || x.protocol === "https:" ? x.href : "";
-    } catch (e) { return "#"; }
-  }
-  function addCards(products) {
-    if (!products || !products.length) return;
-    var wrap = document.createElement("div");
-    wrap.className = "cards";
-    products.forEach(function (p) {
-      var a = document.createElement("a");
-      a.className = "card";
-      a.href = safeUrl(p.url);
-      a.target = "_blank";
-      a.rel = "noopener";
-      var price = p.price != null ? "₪" + Number(p.price).toLocaleString("he-IL") : "";
-      a.innerHTML =
-        (safeImg(p.image) ? '<img src="' + esc(safeImg(p.image)) + '" alt="" loading="lazy">' : "") +
-        '<div><div class="n">' + esc(p.name) + '</div><div class="p">' + price + "</div></div>";
-      wrap.appendChild(a);
-    });
-    msgs.appendChild(wrap);
-    msgs.scrollTop = msgs.scrollHeight;
-  }
-
-  function render() {
-    msgs.innerHTML = "";
-    addMsg("assistant", GREETING);
-    history.forEach(function (m) {
-      addMsg(m.role, m.content);
-      if (m.products) addCards(m.products);
-    });
-    if (!history.length && cfg.suggestions && cfg.suggestions.length) {
-      var box = document.createElement("div");
-      box.className = "sugg";
-      cfg.suggestions.forEach(function (q) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.textContent = q;
-        b.onclick = function () { box.remove(); input.value = q; form.requestSubmit ? form.requestSubmit() : form.onsubmit(new Event("submit")); };
-        box.appendChild(b);
-      });
-      msgs.appendChild(box);
+    function linkify(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">קישור</a>'); }
+    function scroll() { msgs.scrollTop = msgs.scrollHeight; }
+    function draw(m) {
+      if (m.role === "system") { var s = document.createElement("div"); s.className = "sys"; s.textContent = m.text; msgs.appendChild(s); return; }
+      var d = document.createElement("div");
+      d.className = "m " + (m.role === "user" ? "u" : m.role === "agent" ? "h" : "a");
+      d.innerHTML = m.role === "user" ? esc(m.text) : (m.role === "agent" ? "<small>נציג/ה מהצוות</small>" : "") + linkify(m.text);
+      msgs.appendChild(d);
+      if (m.products && m.products.length) cards(m.products);
     }
+    function cards(products) {
+      var w = document.createElement("div"); w.className = "cards";
+      products.forEach(function (p) {
+        var a = document.createElement("a"); a.className = "card"; a.href = safeUrl(p.url); a.target = "_blank"; a.rel = "noopener";
+        var img = safeImg(p.image);
+        a.innerHTML = (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : "") + '<div><div class="n">' + esc(p.name) + '</div><div class="p">' + (p.price != null ? "₪" + Number(p.price).toLocaleString("he-IL") : "") + "</div></div>";
+        w.appendChild(a);
+      });
+      msgs.appendChild(w);
+    }
+    function add(m) { state.msgs.push(m); persist(); draw(m); scroll(); }
+    function render() { msgs.innerHTML = ""; draw({ role: "assistant", text: GREETING }); state.msgs.forEach(draw); setSub(); scroll(); }
+    function setSub() { sub.textContent = state.status === "waiting" ? "מעבירים לנציג/ה…" : state.status === "agent" ? "נציג/ה מהצוות בשיחה" : "עונה מיד"; }
+
+    function rateRow() {
+      if (!state.conv || LOCAL || root.querySelector(".rate")) return;
+      var r = document.createElement("div"); r.className = "rate";
+      r.innerHTML = '<button type="button" data-r="up" aria-label="עזר לי">👍</button><button type="button" data-r="down" aria-label="לא עזר">👎</button>';
+      r.onclick = function (e) { var b = e.target.closest("button"); if (!b) return; r.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); }); post("/api/conv/" + state.conv + "/rate", { rating: b.dataset.r }); };
+      msgs.appendChild(r);
+    }
+    function post(url, body) { return fetch(API + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); }
+
+    // while a person from the store handles the chat, fetch their messages
+    var pollT = null;
+    function poll() {
+      clearTimeout(pollT);
+      if (LOCAL || !state.conv || (state.status !== "waiting" && state.status !== "agent")) return;
+      fetch(API + "/api/conv/" + state.conv + "?since=" + state.n).then(function (r) { return r.json(); }).then(function (d) {
+        (d.messages || []).forEach(function (m) { add({ role: m.role, text: m.text, products: m.products }); if (!panel.classList.contains("open")) badge.hidden = false; });
+        if (typeof d.n === "number") state.n = d.n;
+        if (d.status) state.status = d.status;
+        persist(); setSub();
+      }).catch(function () {}).then(function () { pollT = setTimeout(poll, panel.classList.contains("open") ? 3000 : 8000); });
+    }
+
+    $(".btn").onclick = function () { var open = panel.classList.toggle("open"); badge.hidden = true; if (open) { input.focus(); scroll(); } };
+    $(".x").onclick = function () { panel.classList.remove("open"); };
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") panel.classList.remove("open"); });
+
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      var text = input.value.trim();
+      if (!text || sendBtn.disabled) return;
+      input.value = "";
+      add({ role: "user", text: text });
+      var old = root.querySelector(".rate"); if (old) old.remove();
+      var human = state.status === "waiting" || state.status === "agent";
+      sendBtn.disabled = !human;
+      var typing = null;
+      if (!human) { typing = document.createElement("div"); typing.className = "typing"; typing.innerHTML = "<i></i><i></i><i></i>"; msgs.appendChild(typing); scroll(); }
+      var req = LOCAL
+        ? new Promise(function (res) { setTimeout(function () { res(LOCAL(state.msgs.filter(function (m) { return m.role === "user" || m.role === "assistant"; }).map(function (m) { return { role: m.role, content: m.text }; }))); }, 450); })
+        : post("/api/chat", { client: CLIENT, conv: state.conv, text: text, page: location.href });
+      req.then(function (d) {
+        if (typing) typing.remove();
+        if (d.conv) state.conv = d.conv;
+        if (d.status) state.status = d.status;
+        if (d.text) add({ role: "assistant", text: d.text, products: d.products || [] });
+        else if (d.error) draw({ role: "assistant", text: d.error });
+        if (typeof d.n === "number") state.n = d.n;
+        persist(); setSub(); scroll();
+        if (d.text && state.status === "bot") rateRow();
+        poll();
+      }).catch(function () {
+        if (typing) typing.remove();
+        draw({ role: "assistant", text: "אין חיבור כרגע, נסו שוב בעוד רגע." }); scroll();
+      }).then(function () { sendBtn.disabled = false; input.focus(); });
+    };
+
+    render();
+    poll();
+    if (cfg.open) panel.classList.add("open");
   }
 
-  $(".btn").onclick = function () {
-    panel.classList.toggle("open");
-    if (panel.classList.contains("open")) input.focus();
-  };
-  $(".x").onclick = function () { panel.classList.remove("open"); if (VOICE) VOICE.stopSpeaking(); };
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function safeUrl(u) { try { var x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : "#"; } catch (e) { return "#"; } }
+  function safeImg(u) { if (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(u || "")) return u; try { var x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : ""; } catch (e) { return ""; } }
 
-  // Optional voice: cfg.voice = { available: Promise<{speak, listen}>, speak(text), stopSpeaking(),
-  // listen({onPartial, onFinal, onEnd}) -> Promise, stopListening() }.
-  var VOICE = cfg.voice || null;
-  var speakOn = true;
-  var spk = $(".spk"), mic = $(".mic"), listening = false;
-  if (VOICE && VOICE.available) {
-    VOICE.available.then(function (av) {
-      if (av && av.speak) spk.hidden = false;
-      if (av && av.listen) mic.hidden = false;
-    });
-  }
-  spk.onclick = function () {
-    speakOn = !speakOn;
-    spk.setAttribute("aria-pressed", String(speakOn));
-    spk.textContent = speakOn ? "🔊 קול" : "🔇 קול";
-    if (!speakOn) VOICE.stopSpeaking();
-  };
-  mic.onclick = function () {
-    if (listening) { VOICE.stopListening(); return; }
-    VOICE.stopSpeaking();
-    var base = input.value ? input.value + " " : "";
-    listening = true;
-    mic.classList.add("on");
-    VOICE.listen({
-      onPartial: function (t) { input.value = base + t; },
-      onFinal: function (t) { base = base + t + " "; input.value = base; },
-      onEnd: function () {
-        listening = false;
-        mic.classList.remove("on");
-        if (input.value.trim()) form.requestSubmit ? form.requestSubmit() : form.onsubmit(new Event("submit"));
-      },
-    }).catch(function () {
-      listening = false;
-      mic.classList.remove("on");
-      mic.hidden = true;
-    });
-  };
-
-  form.onsubmit = function (e) {
-    e.preventDefault();
-    var text = input.value.trim();
-    if (!text || sendBtn.disabled) return;
-    input.value = "";
-    history.push({ role: "user", content: text });
-    persist();
-    addMsg("user", text);
-    sendBtn.disabled = true;
-    var typing = document.createElement("div");
-    typing.className = "typing";
-    typing.textContent = "מקליד...";
-    msgs.appendChild(typing);
-    msgs.scrollTop = msgs.scrollHeight;
-
-    var outgoing = history.map(function (m) {
-      // Send product names along so follow-up questions keep context.
-      var c = m.content;
-      if (m.products && m.products.length) c += "\n(מוצרים שהוצגו: " + m.products.map(function (p) { return p.name; }).join(", ") + ")";
-      return { role: m.role, content: c };
-    });
-    var request = LOCAL
-      ? new Promise(function (resolve) { setTimeout(function () { resolve(LOCAL(outgoing)); }, 450); })
-      : fetch(API + "/api/chat", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ client: CLIENT, messages: outgoing }),
-        }).then(function (r) { return r.json(); });
-    request
-      .then(function (data) {
-        typing.remove();
-        var reply = data.text || data.error || "שגיאה, נסו שוב";
-        history.push({ role: "assistant", content: reply, products: data.products || [] });
-        persist();
-        addMsg("assistant", reply);
-        if (VOICE && speakOn && !spk.hidden && data.text) VOICE.speak(data.text);
-        addCards(data.products);
-      })
-      .catch(function () {
-        typing.remove();
-        history.pop();
-        addMsg("assistant", "אין חיבור כרגע, נסו שוב בעוד רגע.");
-      })
-      .finally(function () { sendBtn.disabled = false; input.focus(); });
-  };
-
-  render();
-  if (cfg.open) panel.classList.add("open");
+  if (LOCAL) start(null);
+  else fetch(API + "/api/client/" + encodeURIComponent(CLIENT)).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) { if (s) start(s); }).catch(function () {});
 })();

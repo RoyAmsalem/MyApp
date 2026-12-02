@@ -3,3 +3,4 @@ data/*.json
 .env
 preview.html
 demo-app/dist/
+data/db/
