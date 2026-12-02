@@ -3,9 +3,13 @@
 //   2. Business portal (/portal): each store logs in to its own system: conversations, hand-offs (optional), bot settings, install.
 //   3. Owner console (/admin): you. All businesses, health, daily bug scan, every conversation, events, usage.
 import dns from "node:dns";
+import net from "node:net";
 import express from "express";
 // Render has no outbound IPv6: resolve hosts (Neon, Anthropic) to IPv4 first, or connections fail with ENETUNREACH.
 dns.setDefaultResultOrder("ipv4first");
+// Node tries each address with a 250ms timeout ("happy eyeballs"); while a crawl keeps the CPU busy that
+// drops DB/API connects. One address at a time, with the normal connect timeout.
+net.setDefaultAutoSelectFamily(false);
 import path from "node:path";
 import crypto from "node:crypto";
 import * as S from "./store.js";

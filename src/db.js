@@ -17,7 +17,7 @@ export const backend = () => (pool ? "postgres" : "files");
 export async function init() {
   if (!process.env.DATABASE_URL) { fs.mkdirSync(DIR, { recursive: true }); return; }
   const { default: pg } = await import("pg");
-  pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 5 });
+  pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 5, idleTimeoutMillis: 300000, connectionTimeoutMillis: 15000, keepAlive: true });
   await pool.query(`create table if not exists docs (
     col text not null, id text not null, data jsonb not null,
     updated timestamptz not null default now(), primary key (col, id))`);
