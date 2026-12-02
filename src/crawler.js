@@ -87,8 +87,9 @@ function findProductsInJsonLd(node, out) {
   if (Array.isArray(node)) return node.forEach((n) => findProductsInJsonLd(n, out));
   const type = node["@type"];
   const types = Array.isArray(type) ? type : [type];
-  if (types.includes("Product") || types.includes("ProductGroup")) out.push(node);
-  if (node["@graph"]) findProductsInJsonLd(node["@graph"], out);
+  if (types.includes("Product") || types.includes("ProductGroup")) return out.push(node);
+  // also inside ItemList / ListItem.item / mainEntity etc. (category pages)
+  for (const [k, v] of Object.entries(node)) if (k !== "offers" && v && typeof v === "object") findProductsInJsonLd(v, out);
 }
 
 function firstOffer(offers) {
@@ -163,7 +164,22 @@ export function parsePage(html, url) {
   const title = cleanText($("title").text());
 
   let product = null;
-  if (found.length) {
+  // A category/listing page publishes one Product per item it shows: take them all (cheap catalog coverage),
+  // and don't mistake the first one for "the product of this page".
+  const own = found.filter((n) => n?.name && (n.url || n.offers?.url));
+  const listed = found.length > 1 && own.length > 1
+    ? own.slice(0, 200).map((n) => {
+        const offer = firstOffer(n.offers);
+        const img = [].concat(n.image || [])[0];
+        return {
+          url: absolutize(n.url || n.offers?.url, url), sku: n.sku ? String(n.sku) : null, name: cleanText(n.name),
+          brand: cleanText(typeof n.brand === "object" ? n.brand?.name : n.brand) || null, category: cleanText(n.category) || null,
+          description: cleanText(cheerio.load(`<div>${n.description || ""}</div>`).text()).slice(0, 600),
+          image: imageUrl(typeof img === "object" ? img?.url || img?.contentUrl : img, url), ...offer, specs: {}, fromListing: true,
+        };
+      }).filter((x) => x.url && x.name)
+    : [];
+  if (found.length && !listed.length) {
     const p = found[0];
     // Shopify (and others) publish a ProductGroup whose prices live on the variants (hasVariant[].offers)
     const variants = [].concat(p.hasVariant || []);
@@ -204,12 +220,12 @@ export function parsePage(html, url) {
   }
 
   let info = null;
-  if (!product && (INFO_RE.test(url) || INFO_RE.test(title))) {
+  if (!product && !listed.length && (INFO_RE.test(url) || INFO_RE.test(title))) {
     $("script,style,nav,header,footer,noscript").remove();
     const text = cleanText($("main").text() || $("body").text()).slice(0, 8000);
     if (text.length > 80) info = { url, title, text };
   }
-  return { product, info, links };
+  return { product, listed, info, links };
 }
 
 function pageText(html, url) {
@@ -306,8 +322,10 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
       diag++;
       log(`[${clientId}] sample ${decodeURIComponent(url).slice(0, 90)} len=${html.length} ldProduct=${/"@type"\s*:\s*"Product"/.test(html)} title=${(html.match(/<title>([^<]{0,60})/i) || [])[1]?.trim()}`);
     }
-    const { product, info, links } = parsePage(html, url);
+    const { product, listed, info, links } = parsePage(html, url);
     if (product?.name) products.set(productId(product), product);
+    // listing entries fill gaps only: a full product page (specs, long description) always wins
+    for (const lp of listed || []) { const id = productId(lp); if (!products.has(id)) products.set(id, lp); }
     if (info) infoPages.set(url, info);
     return links;
   };
@@ -331,7 +349,7 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   const sitemapUrls = await discoverUrls(client.baseUrl, maxPages);
   if (sitemapUrls) {
     log(`[${clientId}] sitemap: ${sitemapUrls.length} urls`);
-    await mapLimit(sitemapUrls.filter((u) => !SKIP_RE.test(u)), 4, async (url) => {
+    await mapLimit(sitemapUrls.filter((u) => !SKIP_RE.test(u)), 2, async (url) => {
       const html = await fetchText(url);
       if (html) {
         const links = handle(url, html);
