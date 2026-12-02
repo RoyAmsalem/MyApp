@@ -11,6 +11,7 @@ dns.setDefaultResultOrder("ipv4first");
 // drops DB/API connects. One address at a time, with the normal connect timeout.
 net.setDefaultAutoSelectFamily(false);
 import path from "node:path";
+import fs from "node:fs";
 import crypto from "node:crypto";
 import * as S from "./store.js";
 import * as C from "./convs.js";
@@ -308,6 +309,12 @@ app.get("/api/admin/convs/:id", wrap(async (req, res) => { const c = await C.get
 app.get("/api/admin/events", wrap(async (req, res) => res.json(await C.listEvents({ where: req.query.level ? { level: String(req.query.level) } : null, limit: 300 }))));
 app.get("/api/admin/health", wrap(async (req, res) => res.json(await latestHealth())));
 app.post("/api/admin/health/run", limiter("health", 4), wrap(async (req, res) => res.json(await runHealth())));
+app.get("/api/admin/mem", (req, res) => {
+  const mb = (n) => Math.round(n / 1048576);
+  const m = process.memoryUsage();
+  let cg = null; try { cg = mb(Number(fs.readFileSync("/sys/fs/cgroup/memory.current", "utf8"))); } catch {}
+  res.json({ rss: mb(m.rss), heapUsed: mb(m.heapUsed), external: mb(m.external), arrayBuffers: mb(m.arrayBuffers), container: cg, uptimeMin: Math.round(process.uptime() / 60), crawling: [...running] });
+});
 // Diagnostics: what does THIS server get back from a store page? (sites may block datacenter IPs or bot agents)
 app.get("/api/admin/debug-fetch", wrap(async (req, res) => {
   const url = String(req.query.url || "");
