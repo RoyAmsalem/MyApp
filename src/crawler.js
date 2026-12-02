@@ -146,6 +146,20 @@ function extractSpecs($) {
   return Object.fromEntries(Object.entries(specs).slice(0, 40));
 }
 
+// Store pages can weigh 1MB+, mostly inline CSS, SVG icons and app scripts. Parsing all of that on a small
+// instance blocks the server for seconds (health checks fail, the host restarts it). Keep what we read:
+// markup, links and JSON-LD.
+export function slim(html) {
+  if (!html || html.length < 150000) return html;
+  return html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, "")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
+    .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/\sstyle="[^"]*"/gi, "")
+    .replace(/\s(srcset|data-srcset)="[^"]*"/gi, "");
+}
+
 export function parsePage(html, url) {
   const $ = cheerio.load(html);
   const found = [];
@@ -243,6 +257,7 @@ async function mapLimit(items, limit, fn) {
     while (i < items.length) {
       const idx = i++;
       results[idx] = await fn(items[idx], idx);
+      await new Promise((r) => setTimeout(r, 50)); // let HTTP requests (chat, health checks) run between pages
     }
   });
   await Promise.all(workers);
@@ -315,8 +330,9 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   let pagesFetched = 0;
 
   let diag = 0;
-  const handle = (url, html) => {
+  const handle = (url, raw) => {
     pagesFetched++;
+    const html = slim(raw);
     // A few sample lines per crawl make "N pages, 0 products" diagnosable from the logs.
     if (diag < 3 && /\/[^/]+\/[^/]+\/[^/?]+$/.test(new URL(url).pathname)) {
       diag++;
