@@ -11,7 +11,13 @@ const cache = new Map();
 
 export function loadClients() {
   const file = path.join(ROOT, "clients.json");
-  return JSON.parse(fs.readFileSync(file, "utf8"));
+  const list = JSON.parse(fs.readFileSync(file, "utf8"));
+  // A real site to test on, set on the server without editing files: TEST_SITE_URL (+ TEST_SITE_NAME).
+  // It becomes the client "site"; the server crawls it on start.
+  if (process.env.TEST_SITE_URL && !list.some((c) => c.id === "site")) {
+    list.push({ id: "site", name: process.env.TEST_SITE_NAME || new URL(process.env.TEST_SITE_URL).hostname, baseUrl: process.env.TEST_SITE_URL, maxPages: Number(process.env.TEST_SITE_MAX_PAGES || 400) });
+  }
+  return list;
 }
 
 export function getClient(id) {

@@ -1,0 +1,19 @@
+# One-click deploy on Render (Blueprint). Secrets are entered in the Render dashboard, never here.
+services:
+  - type: web
+    name: shopbot
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: TEST_SITE_URL
+        sync: false
+      - key: TEST_SITE_NAME
+        sync: false
+      - key: CLAUDE_EFFORT
+        value: low

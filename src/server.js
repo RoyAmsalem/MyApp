@@ -57,7 +57,7 @@ app.get("/api/client/:id", (req, res) => {
   const cat = loadCatalog(req.params.id);
   if (!c) return res.status(404).json({ error: "not found" });
   res.set("Access-Control-Allow-Origin", "*");
-  res.json({ id: c.id, name: c.name, ready: Boolean(cat), mode: hasClaude() ? "ai" : "demo" });
+  res.json({ id: c.id, name: c.name, host: new URL(c.baseUrl).hostname.replace(/^www\./, ""), ready: Boolean(cat), products: cat?.products?.length || 0, crawling: running.has(c.id), mode: hasClaude() ? "ai" : "demo" });
 });
 
 // ---- admin ----
@@ -93,6 +93,30 @@ app.get("/widget.js", (req, res) => {
   res.set("Access-Control-Allow-Origin", "*");
   res.set("Cache-Control", "public, max-age=300");
   res.sendFile(path.join(ROOT, "public", "widget.js"));
+});
+// Local-only test on a real site: a Tampermonkey script that shows the bubble only in your own browser.
+app.get("/shopbot-test.user.js", (req, res) => {
+  const origin = `${req.protocol}://${req.get("host")}`;
+  res.type("application/javascript").send(`// ==UserScript==
+// @name         ShopBot – בדיקה על אתר אמיתי (רק בדפדפן שלי)
+// @namespace    shopbot-test
+// @version      1.0
+// @description  מציג את בועת הצ'אט על האתר שנבחר לבדיקה, רק אצלך. לא משנה את האתר עצמו.
+// @match        *://*/*
+// @grant        none
+// @run-at       document-idle
+// ==/UserScript==
+(async () => {
+  const API = ${JSON.stringify(origin)};
+  try {
+    const c = await (await fetch(API + "/api/client/site")).json();
+    if (!c.host || !location.hostname.replace(/^www\\./, "").endsWith(c.host)) return;
+    const s = document.createElement("script");
+    s.src = API + "/widget.js"; s.dataset.client = "site"; s.defer = true;
+    document.body.appendChild(s);
+  } catch (e) {}
+})();
+`);
 });
 app.use("/demo-store", express.static(path.join(ROOT, "demo-store"), { extensions: ["html"] }));
 app.get("/", (req, res) => res.sendFile(path.join(ROOT, "public", "index.html")));
