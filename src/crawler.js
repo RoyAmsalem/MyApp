@@ -151,13 +151,21 @@ function extractSpecs($) {
 // markup, links and JSON-LD.
 export function slim(html) {
   if (!html || html.length < 150000) return html;
-  return html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<style\b[\s\S]*?<\/style>/gi, "")
-    .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
-    .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/\sstyle="[^"]*"/gi, "")
-    .replace(/\s(srcset|data-srcset)="[^"]*"/gi, "");
+  // linear scan (no regex backtracking on megabyte pages): drop <style>, <svg>, comments and non-JSON-LD <script>
+  const low = html.toLowerCase();
+  let out = "", i = 0;
+  const drop = [["<!--", "-->"], ["<style", "</style>"], ["<svg", "</svg>"], ["<script", "</script>"]];
+  while (i < html.length) {
+    let next = -1, pair = null;
+    for (const d of drop) { const j = low.indexOf(d[0], i); if (j !== -1 && (next === -1 || j < next)) { next = j; pair = d; } }
+    if (next === -1) { out += html.slice(i); break; }
+    const close = low.indexOf(pair[1], next + pair[0].length);
+    const stop = close === -1 ? html.length : close + pair[1].length;
+    const keep = pair[0] === "<script" && /^<script[^>]*application\/ld\+json/.test(low.slice(next, Math.min(stop, next + 200)));
+    out += html.slice(i, next) + (keep ? html.slice(next, stop) : "");
+    i = stop;
+  }
+  return out;
 }
 
 export function parsePage(html, url) {
