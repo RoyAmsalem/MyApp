@@ -344,6 +344,22 @@ app.get("/demo", (req, res) => res.redirect("/demo-store/"));
 app.use("/demo-store", express.static(path.join(S.ROOT, "demo-store"), { extensions: ["html"] }));
 
 // Local-only test on a real site: a Tampermonkey script that shows the bubble on that business's site, only in your browser.
+// A page on our own domain that shows the bot with a business's catalog: for sales demos ("try it on
+// your products") and for stores whose security policy (CSP) blocks outside scripts until they allow us.
+app.get("/try/:biz", (req, res) => {
+  const b = S.getBusiness(req.params.biz);
+  if (!b || b.status !== "active") return res.status(404).send("not found");
+  const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const cat = S.loadCatalog(b.id);
+  const count = cat?.products?.filter((p) => p.available !== false).length || 0;
+  res.type("html").send(`<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${h(b.name)} · עוזרת קניות</title>
+<style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f6f7fb;color:#111}main{max-width:640px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 8px}p{line-height:1.6;color:#444}.card{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:20px;margin-top:20px}a{color:#4f46e5}</style></head>
+<body><main><h1>${h(b.name)}: עוזרת הקניות</h1>
+<p>זו תצוגה של הבוט עם הקטלוג של <a href="${h(b.url)}" target="_blank" rel="noopener">${h(new URL(b.url).hostname)}</a>${count ? ` (${count} מוצרים)` : ""}. לחצו על העיגול בפינה ושאלו כל שאלה על המוצרים, המחירים או המשלוחים.</p>
+<div class="card"><b>דוגמאות לשאלות</b><p>מה כדאי לי לקנות עד 1,000 ₪?<br>יש לכם משהו לחדר עבודה קטן?<br>מה ההבדל בין שני הדגמים האלה?</p></div></main>
+<script src="/widget.js" data-client="${h(b.id)}" defer></script></body></html>`);
+});
 app.get(["/test/:biz.user.js", "/shopbot-test.user.js"], (req, res) => {
   const id = req.params.biz || "site";
   res.type("application/javascript").send(`// ==UserScript==
@@ -425,7 +441,7 @@ app.listen(PORT, () => {
   if (!OWNER_PASSWORD) console.warn("ADMIN_PASSWORD is not set: the owner console is locked");
   setTimeout(async () => {
     // crawl what's missing, what an older crawler produced, and the demo store
-    for (const b of S.listBusinesses()) { const c = S.loadCatalog(b.id); if (!c || b.id === "demo" || (c.crawlerVersion || 1) < CRAWLER_VERSION) await crawlSafe(b.id); }
+    for (const b of S.listBusinesses()) { const c = S.loadCatalog(b.id); if (!c || c.partial || b.id === "demo" || (c.crawlerVersion || 1) < CRAWLER_VERSION) await crawlSafe(b.id); }
     runHealth().catch(() => {}); // fresh status after every start (and after re-crawls)
   }, 1500);
 });
