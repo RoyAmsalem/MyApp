@@ -340,6 +340,7 @@ export async function crawlClient(clientId, { log = console.log, client: given, 
   let pagesFetched = 0;
 
   let diag = 0;
+  const hadCatalog = !!previous()?.products?.length;
   const handle = (url, raw) => {
     pagesFetched++;
     const html = slim(raw);
@@ -353,6 +354,15 @@ export async function crawlClient(clientId, { log = console.log, client: given, 
     // listing entries fill gaps only: a full product page (specs, long description) always wins
     for (const lp of listed || []) { const id = productId(lp); if (!products.has(id)) products.set(id, lp); }
     if (info) infoPages.set(url, info);
+    if (pagesFetched % 25 === 0) {
+      log(`[${clientId}] progress: ${pagesFetched} pages, ${products.size} products`);
+      // first crawl of a new store: publish what we have so far, so the bot can answer before the crawl ends
+      if (!hadCatalog && products.size) {
+        save({ crawlerVersion: CRAWLER_VERSION, clientId, name: client.name, baseUrl: client.baseUrl, lastCrawl: started, partial: true, pagesFetched,
+          products: [...products].map(([id, p]) => ({ id, ...p, firstSeen: started, lastSeen: started, priceHistory: p.price != null ? [{ date: started, price: p.price }] : [] })),
+          infoPages: [...infoPages.values()], recentChanges: [] });
+      }
+    }
     return links;
   };
 
