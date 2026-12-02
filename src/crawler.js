@@ -6,8 +6,8 @@ import * as cheerio from "cheerio";
 import { loadCatalog, saveCatalog, getClient } from "./store.js";
 
 export const CRAWLER_VERSION = 2; // bump when extraction improves: catalogs from older versions are re-crawled at start
-// Browser-like UA (still names ShopBot): some store firewalls serve stripped pages to "compatible; bot" agents.
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 ShopBot/1.0";
+// Identify honestly as a bot. Sites behind Cloudflare/WAF may block us: the business then allowlists "ShopBot" or gives a product feed.
+const UA = "Mozilla/5.0 (compatible; ShopBot/1.0; +https://shopbot-dbbf.onrender.com)";
 const INFO_RE =
   /אחריות|warranty|משלוח|shipping|delivery|החזר|ביטול|return|שאלות|faq|תקנון|terms|שירות|service|support|אודות|about|צור.?קשר|contact|תשלומים|payment|מעבדה|התקנה|install/i;
 const SKIP_RE = /\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|css|js|ico|mp4)(\?|$)/i;
