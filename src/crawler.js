@@ -6,7 +6,8 @@ import * as cheerio from "cheerio";
 import { loadCatalog, saveCatalog, getClient } from "./store.js";
 
 export const CRAWLER_VERSION = 2; // bump when extraction improves: catalogs from older versions are re-crawled at start
-const UA = "Mozilla/5.0 (compatible; ShopBot/1.0; +https://example.com/bot)";
+// Browser-like UA (still names ShopBot): some store firewalls serve stripped pages to "compatible; bot" agents.
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 ShopBot/1.0";
 const INFO_RE =
   /אחריות|warranty|משלוח|shipping|delivery|החזר|ביטול|return|שאלות|faq|תקנון|terms|שירות|service|support|אודות|about|צור.?קשר|contact|תשלומים|payment|מעבדה|התקנה|install/i;
 const SKIP_RE = /\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|css|js|ico|mp4)(\?|$)/i;
@@ -297,8 +298,14 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   const infoPages = new Map();
   let pagesFetched = 0;
 
+  let diag = 0;
   const handle = (url, html) => {
     pagesFetched++;
+    // A few sample lines per crawl make "N pages, 0 products" diagnosable from the logs.
+    if (diag < 3 && /\/[^/]+\/[^/]+\/[^/?]+$/.test(new URL(url).pathname)) {
+      diag++;
+      log(`[${clientId}] sample ${decodeURIComponent(url).slice(0, 90)} len=${html.length} ldProduct=${/"@type"\s*:\s*"Product"/.test(html)} title=${(html.match(/<title>([^<]{0,60})/i) || [])[1]?.trim()}`);
+    }
     const { product, info, links } = parsePage(html, url);
     if (product?.name) products.set(productId(product), product);
     if (info) infoPages.set(url, info);
