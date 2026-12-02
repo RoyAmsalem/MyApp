@@ -173,6 +173,9 @@
     $(".x").onclick = function () { panel.classList.remove("open"); };
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") panel.classList.remove("open"); });
 
+    // Some stores listen to key events on the whole page (search hotkeys, carousels) and eat spaces or letters:
+    // keep typing inside the bot's own input.
+    ["keydown", "keypress", "keyup", "input"].forEach(function (t) { input.addEventListener(t, function (e) { if (e.key !== "Escape") e.stopPropagation(); }); });
     form.onsubmit = function (e) {
       e.preventDefault();
       var text = input.value.trim();

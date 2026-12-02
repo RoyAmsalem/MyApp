@@ -2,7 +2,10 @@
 //   1. Customer: the chat bubble on the store's own site (/widget.js + /api/chat). Nothing else is visible.
 //   2. Business portal (/portal): each store logs in to its own system: conversations, hand-offs (optional), bot settings, install.
 //   3. Owner console (/admin): you. All businesses, health, daily bug scan, every conversation, events, usage.
+import dns from "node:dns";
 import express from "express";
+// Render has no outbound IPv6: resolve hosts (Neon, Anthropic) to IPv4 first, or connections fail with ENETUNREACH.
+dns.setDefaultResultOrder("ipv4first");
 import path from "node:path";
 import crypto from "node:crypto";
 import * as S from "./store.js";
