@@ -118,8 +118,29 @@ app.post("/api/layout/:id", limiter("layout", 6), wrap(async (req, res) => {
 }));
 
 app.use("/api/chat", cors("POST, OPTIONS"));
+// The product the customer is viewing, as read by the widget from the page. It comes from the browser,
+// so it is size-limited, must belong to the business's own site, and is treated as page data, not instructions.
+function cleanPageProduct(pp, b) {
+  if (!pp || typeof pp !== "object" || !pp.name) return null;
+  const str = (v, n) => (v == null ? null : String(v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n) || null);
+  let url;
+  try { url = new URL(String(pp.url)); } catch { return null; }
+  const host = (h) => h.replace(/^www\./, "");
+  try { if (host(url.host) !== host(new URL(b.baseUrl || b.url).host)) return null; } catch { return null; }
+  const price = Number(String(pp.price ?? "").replace(/[^\d.]/g, ""));
+  const specs = {};
+  for (const [k, v] of Object.entries(pp.specs && typeof pp.specs === "object" ? pp.specs : {}).slice(0, 30)) specs[str(k, 60)] = str(v, 120);
+  let image = null;
+  try { const u = new URL(String(pp.image)); if (u.protocol === "https:") image = u.href; } catch {}
+  return {
+    id: "page:" + url.origin + url.pathname + url.search, url: url.href, name: str(pp.name, 200), sku: str(pp.sku, 60), brand: str(pp.brand, 80),
+    category: null, description: str(pp.description, 1200) || "", image, price: Number.isFinite(price) && price > 0 ? price : null,
+    currency: str(pp.currency, 5) || "ILS", availability: str(pp.availability, 30), specs, available: true,
+  };
+}
+
 app.post("/api/chat", limiter("chat", 20), wrap(async (req, res) => {
-  const { client, conv: convId, text, page } = req.body || {};
+  const { client, conv: convId, text, page, pageProduct } = req.body || {};
   const b = S.getBusiness(client);
   if (!b || b.status !== "active") return res.status(404).json({ error: "הבוט לא פעיל באתר הזה" });
   const msg = String(text || "").trim().slice(0, 2000);
@@ -128,7 +149,9 @@ app.post("/api/chat", limiter("chat", 20), wrap(async (req, res) => {
   const n = await C.addMsg(conv, { role: "user", text: msg });
   // a human has (or will) take this chat: the bot stays quiet
   if (conv.status === "waiting" || conv.status === "agent") return res.json({ conv: conv.id, status: conv.status, n, text: null, products: [] });
-  const catalog = S.loadCatalog(b.id);
+  const viewing = cleanPageProduct(pageProduct, b);
+  // A store that blocks our crawler has no catalog: the bot can still help with the product on screen.
+  const catalog = S.loadCatalog(b.id) || (viewing ? { name: b.name, products: [], infoPages: [], lastCrawl: null } : null);
   if (!catalog) return res.json({ conv: conv.id, status: conv.status, n, text: "אני עוד לומדת את האתר 🙂 נסו שוב בעוד כמה דקות.", products: [] });
   const history = conv.messages.filter((m) => (m.role === "user" || m.role === "assistant" || m.role === "agent") && m.text).slice(-14)
     .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
@@ -137,7 +160,7 @@ app.post("/api/chat", limiter("chat", 20), wrap(async (req, res) => {
   const merged = []; for (const h of history) { if (merged.at(-1)?.role === h.role) merged.at(-1).content += "\n" + h.content; else merged.push({ ...h }); }
   const t0 = Date.now();
   try {
-    const r = await chat(catalog, merged, b);
+    const r = await chat(catalog, merged, b, { viewing });
     if (r.usage) { conv.usage.input += r.usage.input || 0; conv.usage.output += r.usage.output || 0; }
     const n2 = await C.addMsg(conv, { role: "assistant", text: r.text, products: r.products, ms: Date.now() - t0 });
     if (r.handoff && b.handoff?.enabled) await C.requestHuman(conv, r.handoff.reason);

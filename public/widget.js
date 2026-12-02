@@ -186,7 +186,7 @@
       if (!human) { typing = document.createElement("div"); typing.className = "typing"; typing.innerHTML = "<i></i><i></i><i></i>"; msgs.appendChild(typing); scroll(); }
       var req = LOCAL
         ? new Promise(function (res) { setTimeout(function () { res(LOCAL(state.msgs.filter(function (m) { return m.role === "user" || m.role === "assistant"; }).map(function (m) { return { role: m.role, content: m.text }; }))); }, 450); })
-        : post("/api/chat", { client: CLIENT, conv: state.conv, text: text, page: location.href });
+        : post("/api/chat", { client: CLIENT, conv: state.conv, text: text, page: location.href, pageProduct: pageProduct() });
       req.then(function (d) {
         if (typing) typing.remove();
         if (d.conv) state.conv = d.conv;
@@ -209,6 +209,36 @@
   }
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  // The product on the page the customer is looking at (schema.org JSON-LD, else og: tags). The page is
+  // already loaded in their browser, so this works even when the store blocks our crawler.
+  function pageProduct() {
+    try {
+      var found = null;
+      var visit = function (n) {
+        if (!n || typeof n !== "object" || found) return;
+        if (Array.isArray(n)) return n.forEach(visit);
+        var t = [].concat(n["@type"] || []);
+        if (t.indexOf("Product") >= 0 || t.indexOf("ProductGroup") >= 0) found = n;
+        if (n["@graph"]) visit(n["@graph"]);
+      };
+      var ld = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var i = 0; i < ld.length && !found; i++) { try { visit(JSON.parse(ld[i].textContent)); } catch (e) {} }
+      var meta = function (k) { var m = document.querySelector('meta[property="' + k + '"]'); return m ? m.getAttribute("content") : null; };
+      if (!found && meta("og:type") === "product") found = { name: meta("og:title"), image: meta("og:image"), description: meta("og:description"), offers: { price: meta("product:price:amount"), priceCurrency: meta("product:price:currency") } };
+      if (!found || !found.name) return null;
+      var offers = [].concat(found.offers || []); var o = offers[0] || {}; if (o.offers) o = [].concat(o.offers)[0] || o;
+      var img = [].concat(found.image || [])[0]; if (img && typeof img === "object") img = img.url || img.contentUrl;
+      var specs = {}; [].concat(found.additionalProperty || []).slice(0, 30).forEach(function (pr) { if (pr && pr.name && pr.value != null) specs[String(pr.name).slice(0, 60)] = String(pr.value).slice(0, 120); });
+      return {
+        name: String(found.name).slice(0, 200), sku: found.sku ? String(found.sku).slice(0, 60) : null,
+        brand: String((found.brand && found.brand.name) || found.brand || "").slice(0, 80) || null,
+        price: o.price != null ? String(o.price != null ? o.price : o.lowPrice).slice(0, 20) : null, currency: o.priceCurrency || "ILS",
+        availability: o.availability ? String(o.availability).split("/").pop().slice(0, 30) : null,
+        image: img ? String(img).slice(0, 500) : null, description: String(found.description || "").replace(/<[^>]*>/g, " ").slice(0, 1200), specs: specs,
+        url: location.href.split("#")[0]
+      };
+    } catch (e) { return null; }
+  }
   function safeUrl(u) { try { var x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : "#"; } catch (e) { return "#"; } }
   function safeImg(u) { if (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(u || "")) return u; try { var x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x.href : ""; } catch (e) { return ""; } }
 
