@@ -31,7 +31,7 @@ export async function checkBusiness(b, { publicUrl = "" } = {}) {
   }
   // 1b. the data the bot needs to answer: prices and images
   if (live.length) {
-    const noPrice = live.filter((p) => p.price == null).length, noImg = live.filter((p) => !p.image || !/^https:\/\//.test(p.image)).length;
+    const noPrice = live.filter((p) => p.price == null).length, noImg = live.filter((p) => !p.image || !/^(https:\/\/|data:image\/)/.test(p.image)).length;
     const pct = (n) => Math.round((100 * n) / live.length);
     add("prices", "מחירים", pct(noPrice) > 50 ? "error" : pct(noPrice) > 15 ? "warn" : "ok", noPrice ? `ל-${noPrice} מוצרים (${pct(noPrice)}%) אין מחיר: הבוט לא יוכל לענות על מחיר` : "לכל המוצרים יש מחיר");
     add("images", "תמונות", pct(noImg) > 50 ? "warn" : "ok", noImg ? `ל-${noImg} מוצרים (${pct(noImg)}%) אין תמונה תקינה` : "לכל המוצרים יש תמונה");

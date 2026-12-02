@@ -60,7 +60,9 @@ async function discoverUrls(baseUrl, maxPages) {
     for (const m of robots.matchAll(/^sitemap:\s*(\S+)/gim)) candidates.unshift(m[1]);
   }
   for (const sm of [...new Set(candidates)]) {
-    const urls = await urlsFromSitemap(sm);
+    // Some sites' sitemaps list a sister store's pages (e.g. shekem-electric -> payngo): keep only this site's pages.
+    const host = (u) => { try { return new URL(u).host.replace(/^www\./, ""); } catch { return ""; } };
+    const urls = (await urlsFromSitemap(sm)).filter((u) => host(u) === host(baseUrl));
     if (urls.length) {
       // Always include info pages linked from the home page too.
       return [...new Set([baseUrl, ...urls])].slice(0, maxPages);
@@ -107,6 +109,7 @@ function firstOffer(offers) {
 // Images must be absolute https URLs: Shopify often gives "//cdn..." or "http://...", which break inside the chat.
 export function imageUrl(src, pageUrl) {
   if (!src || typeof src !== "string") return null;
+  if (/^data:image\//.test(src.trim())) return src.trim(); // inline placeholder images (demo store)
   try { const u = new URL(src.trim(), pageUrl); if (!/^https?:$/.test(u.protocol)) return null; u.protocol = "https:"; return u.href; } catch { return null; }
 }
 const toPrice = (v) => { const n = Number(String(v ?? "").replace(/[^\d.]/g, "")); return Number.isFinite(n) && n > 0 ? n : null; };

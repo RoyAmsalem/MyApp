@@ -51,7 +51,7 @@ npm run preview         # preview.html: דף אחד שרץ בלי שרת (מצב
 | משתנה | תיאור |
 |---|---|
 | `ANTHROPIC_API_KEY` | מפתח Claude. בלעדיו הבוט רץ במצב דמו |
-| `CLAUDE_MODEL` | ברירת מחדל: `claude-opus-5-5` |
+| `CLAUDE_MODEL` | ברירת מחדל: `claude-haiku-5-5` (הזול והמהיר; לשדרוג: `claude-sonnet-5-5`) |
 | `CLAUDE_EFFORT` | `low` (ברירת מחדל, מהיר וזול) / `medium` / `high` |
 | `ADMIN_TOKEN` | מפתח לנתיבי הניהול |
 | `CRAWL_HOUR` | שעת הסריקה היומית (ברירת מחדל: 3) |

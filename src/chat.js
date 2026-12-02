@@ -5,7 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { searchProducts, searchInfo, productSummary } from "./search.js";
 import { chatDemo } from "./demo-chat.js";
 
-const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+const MODEL = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
 const EFFORT = process.env.CLAUDE_EFFORT || "low";
 const MAX_TOOL_ROUNDS = 5;
 
