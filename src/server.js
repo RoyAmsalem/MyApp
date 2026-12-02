@@ -277,6 +277,21 @@ app.get("/api/admin/convs/:id", wrap(async (req, res) => { const c = await C.get
 app.get("/api/admin/events", wrap(async (req, res) => res.json(await C.listEvents({ where: req.query.level ? { level: String(req.query.level) } : null, limit: 300 }))));
 app.get("/api/admin/health", wrap(async (req, res) => res.json(await latestHealth())));
 app.post("/api/admin/health/run", limiter("health", 4), wrap(async (req, res) => res.json(await runHealth())));
+// Diagnostics: what does THIS server get back from a store page? (sites may block datacenter IPs or bot agents)
+app.get("/api/admin/debug-fetch", wrap(async (req, res) => {
+  const url = String(req.query.url || "");
+  if (!/^https?:\/\//.test(url)) return res.status(400).json({ error: "url must be http(s)" });
+  const agents = { browser: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 ShopBot/1.0", bot: "Mozilla/5.0 (compatible; ShopBot/1.0; +https://example.com/bot)", chrome: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" };
+  const out = {};
+  for (const [k, ua] of Object.entries(agents)) {
+    try {
+      const r = await fetch(url, { headers: { "user-agent": ua, "accept-language": "he,en;q=0.8", accept: "text/html,application/xhtml+xml" }, redirect: "follow", signal: AbortSignal.timeout(20000) });
+      const t = await r.text();
+      out[k] = { status: r.status, type: r.headers.get("content-type"), server: r.headers.get("server"), final: r.url, len: t.length, ldProduct: /"@type"\s*:\s*"Product"/.test(t), anchors: (t.match(/<a\s[^>]*href=/gi) || []).length, title: (t.match(/<title>([^<]{0,80})/i) || [])[1]?.trim(), head: t.replace(/\s+/g, " ").slice(0, 300) };
+    } catch (e) { out[k] = { error: String(e.message || e) }; }
+  }
+  res.json(out);
+}));
 // legacy
 app.post("/api/admin/crawl/:id", (req, res) => { crawlSafe(req.params.id); res.json({ started: true }); });
 
