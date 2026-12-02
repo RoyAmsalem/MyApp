@@ -29,6 +29,13 @@ export async function checkBusiness(b, { publicUrl = "" } = {}) {
     const removed = cat.recentChanges?.filter((c) => c.type === "removed" && Date.now() - new Date(cat.lastCrawl).getTime() < 26 * H).length || 0;
     if (cat.products.length > 10 && removed > cat.products.length * 0.3) add("catalog-drop", "ירידה חדה במוצרים", "warn", `${removed} מוצרים נעלמו בסריקה האחרונה. אולי האתר שינה מבנה`);
   }
+  // 1b. the data the bot needs to answer: prices and images
+  if (live.length) {
+    const noPrice = live.filter((p) => p.price == null).length, noImg = live.filter((p) => !p.image || !/^https:\/\//.test(p.image)).length;
+    const pct = (n) => Math.round((100 * n) / live.length);
+    add("prices", "מחירים", pct(noPrice) > 50 ? "error" : pct(noPrice) > 15 ? "warn" : "ok", noPrice ? `ל-${noPrice} מוצרים (${pct(noPrice)}%) אין מחיר: הבוט לא יוכל לענות על מחיר` : "לכל המוצרים יש מחיר");
+    add("images", "תמונות", pct(noImg) > 50 ? "warn" : "ok", noImg ? `ל-${noImg} מוצרים (${pct(noImg)}%) אין תמונה תקינה` : "לכל המוצרים יש תמונה");
+  }
   // 2. search actually finds things
   if (live.length) {
     const sample = live[Math.floor(Math.random() * live.length)];
@@ -44,7 +51,8 @@ export async function checkBusiness(b, { publicUrl = "" } = {}) {
       add("site", "האתר של העסק", "ok", "נטען תקין");
       const tagged = /widget\.js/.test(page.html) && page.html.includes(`data-client="${b.id}"`);
       const seen = b.lastSeen && Date.now() - new Date(b.lastSeen.at).getTime() < 48 * H;
-      add("installed", "הבוט מותקן באתר", tagged || seen ? "ok" : "warn", tagged ? "שורת הקוד נמצאה בדף הבית" : seen ? `הבוט נטען אצל לקוחות (לאחרונה ב-${b.lastSeen.host})` : "לא נמצאה שורת הקוד ולא נראו טעינות ב-48 השעות האחרונות");
+      if (b.testMode) add("installed", "הבוט מותקן באתר", "info", seen ? `מצב בדיקה: נטען דרך סקריפט הבדיקה (לאחרונה ${b.lastSeen.host})` : "מצב בדיקה: עדיין לא מותקן באתר (זה בסדר)");
+      else add("installed", "הבוט מותקן באתר", tagged || seen ? "ok" : "warn", tagged ? "שורת הקוד נמצאה בדף הבית" : seen ? `הבוט נטען אצל לקוחות (לאחרונה ב-${b.lastSeen.host})` : "לא נמצאה שורת הקוד ולא נראו טעינות ב-48 השעות האחרונות");
     }
   }
   // 4. chat errors in the last day
@@ -52,7 +60,8 @@ export async function checkBusiness(b, { publicUrl = "" } = {}) {
   add("chat", "שיחות", errs.length >= 5 ? "error" : errs.length ? "warn" : "ok", errs.length ? `${errs.length} שגיאות ב-24 השעות האחרונות` : "בלי שגיאות ב-24 השעות האחרונות");
   // 5. hand-off configured sensibly
   if (b.handoff?.enabled && !b.handoff.liveChat && !Object.values(b.handoff.contact || {}).some(Boolean)) add("handoff", "מעבר לנציג", "warn", "המעבר לנציג פעיל אבל אין צ'אט חי ואין פרטי קשר");
-  if (!b.portal?.passHash) add("portal", "כניסה לפורטל", "warn", "לעסק עוד אין סיסמה לפורטל");
+  if (!b.portal?.passHash && !b.testMode) add("portal", "כניסה לפורטל", "warn", "לעסק עוד אין סיסמה לפורטל");
+  if (b.layout?.moved) add("layout", "מיקום הבוט באתר", "info", b.layout.note || "הבוט הוזז אוטומטית כדי לא להסתיר כפתורים אחרים");
 
   const level = checks.some((c) => c.level === "error") ? "error" : checks.some((c) => c.level === "warn") ? "warn" : "ok";
   return { biz: b.id, at: new Date().toISOString(), level, checks };

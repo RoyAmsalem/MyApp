@@ -24,24 +24,25 @@
     if (server && server.active === false) return; // paused by the business
     var bot = (server && server.bot) || {};
     var COLOR = attr("color") || cfg.color || bot.color || "#4f46e5";
-    var SIDE = (attr("position") || cfg.position || bot.position) === "right" ? "right" : "left";
+    var PREF = attr("position") || cfg.position || bot.position || "auto"; // auto | left | right
+    var SIDE = PREF === "right" ? "right" : "left";
     var NAME = bot.name || "נוי";
     var TITLE = attr("title") || cfg.title || NAME;
     var GREETING = attr("greeting") || cfg.greeting || bot.greeting || "היי! 👋 איך אפשר לעזור?";
 
     var host = document.createElement("div");
-    host.style.cssText = "position:fixed;z-index:2147483000;bottom:0;" + SIDE + ":0;";
+    host.style.cssText = "position:fixed;z-index:2147483646;bottom:0;left:0;width:0;height:0;";
     document.body.appendChild(host);
     var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
     root.innerHTML =
       "<style>" +
       ":host{all:initial}*{box-sizing:border-box;font-family:Rubik,Assistant,'Segoe UI',Arial,sans-serif}[hidden]{display:none!important}" +
-      ".btn{position:fixed;bottom:20px;" + SIDE + ":20px;width:62px;height:62px;border-radius:50%;border:0;cursor:pointer;padding:0;background:radial-gradient(circle at 32% 28%,#fff8 0,#fff0 38%)," + COLOR + ";box-shadow:0 10px 28px " + COLOR + "66,0 2px 6px #0003;display:grid;place-items:center;transition:transform .2s}" +
+      ".btn{position:fixed;width:62px;height:62px;border-radius:50%;border:0;cursor:pointer;padding:0;background:radial-gradient(circle at 32% 28%,#fff8 0,#fff0 38%)," + COLOR + ";box-shadow:0 10px 28px " + COLOR + "66,0 2px 6px #0003;display:grid;place-items:center;transition:transform .2s}" +
       ".btn:hover{transform:scale(1.06)}.btn:focus-visible{outline:3px solid " + COLOR + "88;outline-offset:3px}" +
       ".eyes{display:flex;gap:9px}.eyes i{width:8px;height:12px;border-radius:6px;background:#fff;animation:blink 5s infinite}" +
       "@keyframes blink{0%,94%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}" +
-      ".badge{position:absolute;top:-2px;" + (SIDE === "left" ? "right" : "left") + ":-2px;width:14px;height:14px;border-radius:50%;background:#ef4444;border:2px solid #fff}" +
-      ".panel{position:fixed;bottom:94px;" + SIDE + ":20px;width:380px;max-width:calc(100vw - 32px);height:580px;max-height:calc(100vh - 120px);background:#fff;border-radius:20px;box-shadow:0 18px 50px #0003;display:none;flex-direction:column;overflow:hidden;direction:rtl;color:#111827}" +
+      ".badge{position:absolute;top:-2px;right:-2px;width:14px;height:14px;border-radius:50%;background:#ef4444;border:2px solid #fff}" +
+      ".panel{position:fixed;width:380px;max-width:calc(100vw - 32px);height:580px;max-height:calc(100vh - 120px);background:#fff;border-radius:20px;box-shadow:0 18px 50px #0003;display:none;flex-direction:column;overflow:hidden;direction:rtl;color:#111827}" +
       ".panel.open{display:flex;animation:up .22s ease-out}@keyframes up{from{opacity:0;transform:translateY(12px)}}" +
       "@media(max-width:480px){.panel{inset:0;width:auto;max-width:none;height:auto;max-height:none;border-radius:0}.panel.open~.btn{display:none}}" +
       ".head{background:" + COLOR + ";color:#fff;padding:14px 16px;display:flex;gap:10px;align-items:center}" +
@@ -73,6 +74,53 @@
       '<button class="btn" aria-label="צ\'אט עם ' + esc(NAME) + '"><span class="eyes"><i></i><i></i></span><span class="badge" hidden></span></button>';
 
     var $ = function (s) { return root.querySelector(s); };
+    var btnEl = $(".btn"), panelEl = $(".panel");
+
+    // ---- placement: never cover the site's own floating buttons (accessibility, WhatsApp, Google badge…) ----
+    function label(el) { var t = (el.getAttribute("aria-label") || el.getAttribute("title") || el.id || String(el.className || "") || el.tagName).toString(); if (/whats|wa\.me/i.test(t + (el.innerHTML || "").slice(0, 300))) return "וואטסאפ"; if (/access|נגיש|enable|userway|nagish/i.test(t)) return "נגישות"; if (/google|merchant|badge/i.test(t + (el.innerHTML || "").slice(0, 300))) return "תג Google"; if (/chat|messenger|tawk|tidio|zendesk|intercom/i.test(t)) return "צ'אט אחר"; return t.slice(0, 30); }
+    function fixedAncestor(el) {
+      for (var n = el, i = 0; n && n !== document.body && n !== document.documentElement && i < 8; n = n.parentElement, i++) {
+        var cs = getComputedStyle(n);
+        if ((cs.position === "fixed" || cs.position === "sticky") && cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.05) return n;
+      }
+      return null;
+    }
+    function scan(side) {
+      var W = innerWidth, H = innerHeight, hits = [], top = H;
+      [14, 34, 54, 74, 90].forEach(function (dx) {
+        [14, 34, 54, 74, 90].forEach(function (dy) {
+          var x = side === "left" ? dx : W - dx, y = H - dy;
+          (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (el) {
+            if (el === host || host.contains(el)) return;
+            var f = fixedAncestor(el); if (!f || hits.indexOf(f) >= 0) return;
+            var r = f.getBoundingClientRect();
+            if (r.width > W * 0.9 && r.height > H * 0.5) return; // a full-screen layer, not a corner button
+            hits.push(f); top = Math.min(top, r.top);
+          });
+        });
+      });
+      return { side: side, hits: hits, lift: hits.length ? Math.min(320, Math.max(20, H - top + 12)) : 20 };
+    }
+    var placeCount = 0;
+    function place() {
+      placeCount++;
+      var prefer = PREF === "right" ? "right" : "left";
+      var a = scan(prefer), b = scan(prefer === "left" ? "right" : "left");
+      var pick = PREF !== "auto" ? a : !a.hits.length ? a : !b.hits.length ? b : a.lift <= b.lift ? a : b;
+      SIDE = pick.side;
+      var bottom = pick.lift;
+      btnEl.style.cssText = "bottom:" + bottom + "px;" + SIDE + ":20px;";
+      panelEl.style.cssText = innerWidth <= 480 ? "" : "bottom:" + (bottom + 74) + "px;" + SIDE + ":20px;max-height:calc(100vh - " + (bottom + 100) + "px);";
+      var moved = PREF === "auto" ? (SIDE !== prefer || bottom > 20) : bottom > 20;
+      if (!LOCAL && placeCount === 3) { // report once, after late-loading buttons had time to appear
+        var names = pick.hits.concat(SIDE !== prefer ? a.hits : []).map(label);
+        try { if (!sessionStorage.getItem(KEY + ":layout")) { sessionStorage.setItem(KEY + ":layout", "1"); post("/api/layout/" + encodeURIComponent(CLIENT), { side: SIDE, bottom: bottom, moved: moved, obstacles: names }); } } catch (e) {}
+      }
+    }
+    place();
+    setTimeout(place, 1500); setTimeout(place, 4500); // floating buttons are often injected late
+    var rt; addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(place, 250); });
+
     var panel = $(".panel"), msgs = $(".msgs"), form = $("form"), input = $("input"), sendBtn = $("form button"), sub = $(".sub"), badge = $(".badge");
 
     function linkify(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">קישור</a>'); }

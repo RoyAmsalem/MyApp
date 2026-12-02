@@ -29,7 +29,7 @@ export function copy(text) { navigator.clipboard?.writeText(text).then(() => toa
 
 export const STATUS = { bot: ["הבוט עונה", "brand"], waiting: ["ממתין לנציג", "err"], agent: ["אצל נציג", "ok"], closed: ["סגור", ""] };
 export const statusPill = (s) => { const [t, c] = STATUS[s] || [s, ""]; return `<span class="pill ${c}">${t}</span>`; };
-export const LEVEL = { ok: ["תקין", "ok"], warn: ["דורש תשומת לב", "warn"], error: ["תקלה", "err"] };
+export const LEVEL = { ok: ["תקין", "ok"], warn: ["דורש תשומת לב", "warn"], error: ["תקלה", "err"], info: ["לידיעה", "brand"] };
 export const levelPill = (l) => (l ? `<span class="pill ${LEVEL[l]?.[1] || ""}"><span class="dot ${l}"></span>${LEVEL[l]?.[0] || l}</span>` : `<span class="pill">לא נבדק</span>`);
 
 export function thread(conv) {

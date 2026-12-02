@@ -87,7 +87,8 @@ function bot(v, owner) {
   v.innerHTML = owner + topbar("הגדרות הבוט") + `<div class="grid two"><form class="card" id="f"><h2>איך הבוט נראה ומדבר</h2>
     <label class="f"><span>שם הבוט</span><input type="text" name="name" value="${esc(b.name)}"></label>
     <div class="row"><label class="f" style="flex:1"><span>צבע</span><input type="color" name="color" value="${esc(b.color)}" style="width:100%;height:40px"></label>
-    <label class="f" style="flex:1"><span>צד במסך</span><select name="position"><option value="left" ${b.position !== "right" ? "selected" : ""}>שמאל</option><option value="right" ${b.position === "right" ? "selected" : ""}>ימין</option></select></label></div>
+    <label class="f" style="flex:1"><span>מיקום במסך</span><select name="position"><option value="auto" ${!["left", "right"].includes(b.position) ? "selected" : ""}>אוטומטי (מומלץ): פינה פנויה</option><option value="left" ${b.position === "left" ? "selected" : ""}>תמיד שמאל</option><option value="right" ${b.position === "right" ? "selected" : ""}>תמיד ימין</option></select></label></div>
+    ${O.biz.layout ? `<p class="small muted" style="margin-top:-6px">📍 באתר שלכם הבוט מופיע ב${O.biz.layout.side === "left" ? "שמאל" : "ימין"}${O.biz.layout.moved ? `, ${esc(O.biz.layout.note.replace(/^הבוט הוצב ב(שמאל|ימין),?\s*/, ""))}` : ""}.</p>` : ""}
     <label class="f"><span>הודעת פתיחה</span><input type="text" name="greeting" value="${esc(b.greeting)}"></label>
     <label class="f"><span>סגנון דיבור</span><input type="text" name="tone" value="${esc(b.tone)}" placeholder="למשל: צעיר וקליל, או רשמי ומקצועי"></label>
     <label class="f"><span>מה עוד הבוט צריך לדעת על העסק</span><textarea name="extraInfo" placeholder="שעות פתיחה, סניפים, טלפון, מבצעים, מדיניות שלא מופיעה באתר…">${esc(b.extraInfo)}</textarea></label>

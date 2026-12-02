@@ -5,6 +5,7 @@
 import * as cheerio from "cheerio";
 import { loadCatalog, saveCatalog, getClient } from "./store.js";
 
+export const CRAWLER_VERSION = 2; // bump when extraction improves: catalogs from older versions are re-crawled at start
 const UA = "Mozilla/5.0 (compatible; ShopBot/1.0; +https://example.com/bot)";
 const INFO_RE =
   /אחריות|warranty|משלוח|shipping|delivery|החזר|ביטול|return|שאלות|faq|תקנון|terms|שירות|service|support|אודות|about|צור.?קשר|contact|תשלומים|payment|מעבדה|התקנה|install/i;
@@ -21,7 +22,7 @@ async function fetchText(url, timeoutMs = 20000) {
     });
     if (!res.ok) return null;
     const type = res.headers.get("content-type") || "";
-    if (!/html|xml|text/.test(type)) return null;
+    if (!/html|xml|text|json/.test(type)) return null;
     return await res.text();
   } catch {
     return null;
@@ -103,6 +104,17 @@ function firstOffer(offers) {
   };
 }
 
+// Images must be absolute https URLs: Shopify often gives "//cdn..." or "http://...", which break inside the chat.
+export function imageUrl(src, pageUrl) {
+  if (!src || typeof src !== "string") return null;
+  try { const u = new URL(src.trim(), pageUrl); if (!/^https?:$/.test(u.protocol)) return null; u.protocol = "https:"; return u.href; } catch { return null; }
+}
+const toPrice = (v) => { const n = Number(String(v ?? "").replace(/[^\d.]/g, "")); return Number.isFinite(n) && n > 0 ? n : null; };
+function metaPrice($) {
+  const price = toPrice($('meta[property="product:price:amount"], meta[property="og:price:amount"], meta[itemprop="price"]').first().attr("content"));
+  return price != null ? { price, currency: $('meta[property="product:price:currency"], meta[property="og:price:currency"]').first().attr("content") || "ILS" } : {};
+}
+
 function cleanText(s) {
   return (s || "").replace(/\s+/g, " ").trim();
 }
@@ -149,7 +161,12 @@ export function parsePage(html, url) {
   let product = null;
   if (found.length) {
     const p = found[0];
-    const offer = firstOffer(p.offers);
+    // Shopify (and others) publish a ProductGroup whose prices live on the variants (hasVariant[].offers)
+    const variants = [].concat(p.hasVariant || []);
+    let offer = firstOffer(p.offers);
+    if (offer.price == null && variants.length) offer = firstOffer(variants.flatMap((v) => [].concat(v.offers || [])));
+    if (offer.price == null) offer = { ...offer, ...metaPrice($) };
+    const img = [].concat(p.image || variants.find((v) => v.image)?.image || [])[0];
     const specs = extractSpecs($);
     for (const prop of [].concat(p.additionalProperty || [])) {
       if (prop?.name && prop?.value != null) specs[cleanText(prop.name)] = cleanText(String(prop.value));
@@ -161,7 +178,7 @@ export function parsePage(html, url) {
       brand: cleanText(typeof p.brand === "object" ? p.brand?.name : p.brand) || null,
       category: cleanText(p.category) || null,
       description: cleanText(cheerio.load(`<div>${p.description || ""}</div>`).text()).slice(0, 1500),
-      image: [].concat(p.image || [])[0]?.url || [].concat(p.image || [])[0] || null,
+      image: imageUrl(typeof img === "object" ? img?.url || img?.contentUrl : img, url) || imageUrl($('meta[property="og:image"]').attr("content"), url),
       ...offer,
       specs,
     };
@@ -174,8 +191,8 @@ export function parsePage(html, url) {
       brand: null,
       category: null,
       description: cleanText($('meta[property="og:description"]').attr("content")).slice(0, 1500),
-      image: $('meta[property="og:image"]').attr("content") || null,
-      price: Number.isFinite(price) ? price : null,
+      image: imageUrl($('meta[property="og:image"]').attr("content"), url),
+      price: Number.isFinite(price) ? price : metaPrice($).price ?? null,
       currency: $('meta[property="product:price:currency"]').attr("content") || "ILS",
       availability: null,
       specs: extractSpecs($),
@@ -189,6 +206,14 @@ export function parsePage(html, url) {
     if (text.length > 80) info = { url, title, text };
   }
   return { product, info, links };
+}
+
+function pageText(html, url) {
+  const $ = cheerio.load(html);
+  const title = cleanText($("title").text());
+  $("script,style,nav,header,footer,noscript").remove();
+  const text = cleanText($("main").text() || $("body").text()).slice(0, 8000);
+  return text.length > 80 ? { url, title, text } : null;
 }
 
 async function mapLimit(items, limit, fn) {
@@ -206,6 +231,56 @@ async function mapLimit(items, limit, fn) {
 
 function productId(p) {
   return (p.sku ? `sku:${p.sku}` : p.url).toLowerCase();
+}
+
+// ---------- Shopify: the store's own public catalog feed (prices per variant, absolute images) ----------
+async function fetchJson(url) {
+  const t = await fetchText(url);
+  if (!t) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+const stripHtml = (h) => cleanText(cheerio.load(`<div>${h || ""}</div>`).text());
+export function shopifyProduct(sp, origin) {
+  const vs = sp.variants || [];
+  const avail = vs.filter((v) => v.available !== false);
+  const prices = (avail.length ? avail : vs).map((v) => toPrice(v.price)).filter((x) => x != null);
+  const compare = vs.map((v) => toPrice(v.compare_at_price)).filter((x) => x != null);
+  const price = prices.length ? Math.min(...prices) : null;
+  const specs = {};
+  for (const o of sp.options || []) {
+    if (!o?.name || /^title$/i.test(o.name)) continue;
+    const inStock = new Set(avail.flatMap((v) => [v.option1, v.option2, v.option3]));
+    specs[o.name] = (o.values || []).map((x) => (avail.length && !inStock.has(x) ? `${x} (אזל)` : x)).join(", ");
+  }
+  if (sp.product_type) specs["סוג"] = sp.product_type;
+  if (sp.tags?.length) specs["תגיות"] = [].concat(sp.tags).slice(0, 12).join(", ");
+  if (compare.length && price != null && Math.max(...compare) > price) specs["מחיר לפני הנחה"] = `₪${Math.max(...compare)}`;
+  return {
+    url: `${origin}/products/${sp.handle}`,
+    sku: vs[0]?.sku || String(sp.id),
+    name: cleanText(sp.title),
+    brand: cleanText(sp.vendor) || null,
+    category: cleanText(sp.product_type) || null,
+    description: stripHtml(sp.body_html).slice(0, 1500),
+    image: imageUrl(sp.images?.[0]?.src || vs.find((v) => v.featured_image)?.featured_image?.src, origin + "/"),
+    price,
+    currency: "ILS",
+    availability: avail.length ? "InStock" : "OutOfStock",
+    specs,
+  };
+}
+async function crawlShopify(base, maxProducts, log, clientId) {
+  const first = await fetchJson(`${base.origin}/products.json?limit=250&page=1`);
+  if (!first || !Array.isArray(first.products)) return null;
+  const all = [...first.products];
+  for (let page = 2; first.products.length === 250 && page <= 40 && all.length < maxProducts; page++) {
+    const r = await fetchJson(`${base.origin}/products.json?limit=250&page=${page}`);
+    if (!r?.products?.length) break;
+    all.push(...r.products);
+    if (r.products.length < 250) break;
+  }
+  log(`[${clientId}] shopify feed: ${all.length} products`);
+  return all.slice(0, maxProducts).map((sp) => shopifyProduct(sp, base.origin));
 }
 
 export async function crawlClient(clientId, { log = console.log } = {}) {
@@ -227,6 +302,22 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
     return links;
   };
 
+  // Shopify stores: products come from the store's own feed (exact prices and images), pages from the sitemap
+  const shopify = await crawlShopify(base, Math.max(maxPages, 2000), log, clientId).catch(() => null);
+  if (shopify?.length) {
+    for (const p of shopify) { products.set(productId(p), p); }
+    pagesFetched++;
+    const sm = (await discoverUrls(client.baseUrl, 5000)) || [];
+    const infoUrls = [...new Set([client.baseUrl, ...sm.filter((u) => /\/(pages|policies)\//.test(u) || INFO_RE.test(decodeURIComponent(u))), ...["shipping-policy", "refund-policy", "terms-of-service", "privacy-policy"].map((h) => `${base.origin}/policies/${h}`)])].filter((u) => !/\/products\//.test(u)).slice(0, 60);
+    await mapLimit(infoUrls, 4, async (u) => {
+      const html = await fetchText(u);
+      if (!html) return;
+      pagesFetched++;
+      const { info } = parsePage(html, u);
+      const pinfo = info || (/\/(pages|policies)\//.test(u) ? pageText(html, u) : null);
+      if (pinfo) infoPages.set(u, pinfo);
+    });
+  } else {
   const sitemapUrls = await discoverUrls(client.baseUrl, maxPages);
   if (sitemapUrls) {
     log(`[${clientId}] sitemap: ${sitemapUrls.length} urls`);
@@ -267,6 +358,8 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
     }
   }
 
+  }
+
   // A failed crawl (site down, blocked) must not mark the whole catalog as removed.
   if (pagesFetched === 0 || (products.size === 0 && loadCatalog(clientId)?.products?.length)) {
     throw new Error(`crawl of ${client.baseUrl} returned no products; keeping previous catalog`);
@@ -275,10 +368,12 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   // Merge with previous crawl: keep history, detect changes.
   const prev = loadCatalog(clientId);
   const prevById = new Map((prev?.products || []).map((p) => [p.id, p]));
+  const prevByUrl = new Map((prev?.products || []).map((p) => [String(p.url).toLowerCase().replace(/\/$/, ""), p]));
+  const newUrls = new Set([...products.values()].map((p) => String(p.url).toLowerCase().replace(/\/$/, "")));
   const changes = [];
   const merged = [];
   for (const [id, p] of products) {
-    const old = prevById.get(id);
+    const old = prevById.get(id) || prevByUrl.get(String(p.url).toLowerCase().replace(/\/$/, "")); // same product, new id (e.g. a better source)
     const priceHistory = old?.priceHistory ? [...old.priceHistory] : [];
     if (p.price != null && (!priceHistory.length || priceHistory.at(-1).price !== p.price)) {
       priceHistory.push({ date: started, price: p.price });
@@ -289,13 +384,14 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   }
   // Products missing from this crawl are kept but flagged, so a partial crawl does not wipe the catalog.
   for (const [id, old] of prevById) {
-    if (!products.has(id)) {
+    if (!products.has(id) && !newUrls.has(String(old.url).toLowerCase().replace(/\/$/, ""))) {
       if (old.available !== false) changes.push({ type: "removed", id, name: old.name });
       merged.push({ ...old, available: false });
     }
   }
 
   const catalog = {
+    crawlerVersion: CRAWLER_VERSION,
     clientId,
     name: client.name,
     baseUrl: client.baseUrl,

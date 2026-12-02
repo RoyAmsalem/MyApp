@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import * as S from "./store.js";
 import * as C from "./convs.js";
 import * as db from "./db.js";
-import { crawlClient } from "./crawler.js";
+import { crawlClient, CRAWLER_VERSION } from "./crawler.js";
 import { chat, hasClaude } from "./chat.js";
 import { runHealth, latestHealth, checkBusiness } from "./health.js";
 import { execFileSync } from "node:child_process";
@@ -107,6 +107,16 @@ app.get("/api/client/:id", wrap(async (req, res) => {
   res.json({ ...S.publicConfig(b), mode: hasClaude() ? "ai" : "demo" });
 }));
 
+// the widget reports where it placed itself (so the portal/console can show "moved away from the accessibility button")
+app.use("/api/layout", cors("POST, OPTIONS"));
+app.post("/api/layout/:id", limiter("layout", 6), wrap(async (req, res) => {
+  const b = S.getBusiness(req.params.id); if (!b) return res.status(404).json({ error: "not found" });
+  const l = req.body || {};
+  const layout = { at: new Date().toISOString(), side: l.side === "right" ? "right" : "left", bottom: Math.min(400, Math.max(0, Number(l.bottom) || 20)), moved: !!l.moved, obstacles: [].concat(l.obstacles || []).slice(0, 6).map((x) => String(x).slice(0, 60)), host: S.hostOf(req.get("origin") || "") };
+  layout.note = layout.moved ? `הבוט הוצב ב${layout.side === "left" ? "שמאל" : "ימין"}${layout.bottom > 30 ? `, ${layout.bottom}px מלמטה` : ""}, כדי לא להסתיר: ${layout.obstacles.join(", ") || "כפתור אחר"}` : "";
+  b.layout = layout; await S.saveBusiness(b); res.json({ ok: true });
+}));
+
 app.use("/api/chat", cors("POST, OPTIONS"));
 app.post("/api/chat", limiter("chat", 20), wrap(async (req, res) => {
   const { client, conv: convId, text, page } = req.body || {};
@@ -192,7 +202,8 @@ function applySettings(b, body) {
     const bot = pick(body.bot, ["name", "color", "position", "greeting", "tone", "extraInfo"]);
     for (const k in bot) bot[k] = String(bot[k]).slice(0, k === "extraInfo" ? 4000 : 300);
     if (bot.color && !/^#[0-9a-f]{6}$/i.test(bot.color)) delete bot.color;
-    if (bot.position && !["left", "right"].includes(bot.position)) delete bot.position;
+    if (bot.position && !["auto", "left", "right"].includes(bot.position)) delete bot.position;
+    if (bot.position) b.bot.positionSet = true;
     Object.assign(b.bot, bot);
   }
   if (body.handoff) {
@@ -243,6 +254,7 @@ app.put("/api/admin/businesses/:id", wrap(async (req, res) => {
   if (["active", "paused"].includes(body.status)) b.status = body.status;
   if (body.plan) b.plan = String(body.plan).slice(0, 30);
   if (body.platform) b.platform = String(body.platform).slice(0, 30);
+  if (body.testMode !== undefined) b.testMode = body.testMode === true || body.testMode === "on" || body.testMode === "true";
   if (body.maxPages) b.maxPages = Math.min(20000, Math.max(10, Number(body.maxPages) || 1500));
   applySettings(b, body);
   await S.saveBusiness(b); res.json(bizView(b));
@@ -337,8 +349,8 @@ app.listen(PORT, () => {
   console.log(`ShopBot on ${PUBLIC_URL}  (AI: ${hasClaude() ? "Claude" : "off, demo mode"}, storage: ${db.backend()})`);
   if (!OWNER_PASSWORD) console.warn("ADMIN_PASSWORD is not set: the owner console is locked");
   setTimeout(async () => {
-    for (const b of S.listBusinesses()) if (!S.loadCatalog(b.id) || b.id === "demo") await crawlSafe(b.id);
-    const h = await latestHealth();
-    if (!h || Date.now() - new Date(h.at).getTime() > 20 * 36e5) runHealth().catch(() => {});
+    // crawl what's missing, what an older crawler produced, and the demo store
+    for (const b of S.listBusinesses()) { const c = S.loadCatalog(b.id); if (!c || b.id === "demo" || (c.crawlerVersion || 1) < CRAWLER_VERSION) await crawlSafe(b.id); }
+    runHealth().catch(() => {}); // fresh status after every start (and after re-crawls)
   }, 1500);
 });

@@ -15,7 +15,7 @@ const catalogs = new Map();
 export const DEFAULT_BOT = {
   name: "נוי",
   color: "#4f46e5",
-  position: "left",
+  position: "auto", // auto: the widget picks the free corner (accessibility / WhatsApp buttons are common there)
   greeting: "היי! 👋 אני נוי, העוזרת הדיגיטלית של החנות. מה מחפשים היום?",
   tone: "חמה, קצרה ומקצועית",
   extraInfo: "", // anything the bot should know: hours, phone, branches, policies the site doesn't show
@@ -35,6 +35,8 @@ export function newBusiness({ id, name, url, platform = "custom", plan = "trial"
     handoff: structuredClone(DEFAULT_HANDOFF),
     portal: { passHash: "" },
     lastSeen: null, // last time the widget loaded on the live site
+    testMode: false, // being tried on the site via the test script only: no "not installed" warnings
+    layout: null, // where the widget placed itself on the site (reported by the widget)
   };
 }
 
@@ -45,8 +47,9 @@ export async function boot() {
   for (const b of await db.list("businesses", { limit: 5000 })) businesses.set(b.id, b);
   // Seed: clients.json (legacy) and TEST_SITE_URL, only if missing.
   const seeds = JSON.parse(fs.readFileSync(path.join(ROOT, "clients.json"), "utf8"));
-  if (process.env.TEST_SITE_URL) seeds.push({ id: "site", name: process.env.TEST_SITE_NAME || new URL(process.env.TEST_SITE_URL).hostname, baseUrl: process.env.TEST_SITE_URL, maxPages: Number(process.env.TEST_SITE_MAX_PAGES || 400) });
-  for (const s of seeds) if (!businesses.has(s.id)) await saveBusiness(newBusiness({ id: s.id, name: s.name, url: s.baseUrl, maxPages: s.maxPages }));
+  if (process.env.TEST_SITE_URL) seeds.push({ testMode: true, id: "site", name: process.env.TEST_SITE_NAME || new URL(process.env.TEST_SITE_URL).hostname, baseUrl: process.env.TEST_SITE_URL, maxPages: Number(process.env.TEST_SITE_MAX_PAGES || 400) });
+  for (const s of seeds) if (!businesses.has(s.id)) await saveBusiness({ ...newBusiness({ id: s.id, name: s.name, url: s.baseUrl, maxPages: s.maxPages }), testMode: !!s.testMode });
+  for (const b of businesses.values()) { b.testMode ??= b.id === "site"; b.layout ??= null; if (b.bot.position === "left" && !b.bot.positionSet) b.bot.position = "auto"; } // migrate older records
   for (const b of businesses.values()) {
     const c = await db.get("catalogs", b.id);
     if (c) catalogs.set(b.id, c);
