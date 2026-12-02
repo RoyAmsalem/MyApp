@@ -214,6 +214,20 @@
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   // The product on the page the customer is looking at (schema.org JSON-LD, else og: tags). The page is
   // already loaded in their browser, so this works even when the store blocks our crawler.
+  // The visible text around the product title (description, "what's in the box", specs table).
+  function productText() {
+    try {
+      var h = document.querySelector("h1"); if (!h) return "";
+      var el = h, best = "";
+      for (var i = 0; i < 6 && el.parentElement && el.parentElement !== document.body; i++) {
+        el = el.parentElement;
+        var t = (el.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim();
+        if (t.length > 6000) break;
+        best = t;
+      }
+      return best.slice(0, 3000);
+    } catch (e) { return ""; }
+  }
   function pageProduct() {
     try {
       var found = null;
@@ -238,7 +252,7 @@
         price: o.price != null ? String(o.price != null ? o.price : o.lowPrice).slice(0, 20) : null, currency: o.priceCurrency || "ILS",
         availability: o.availability ? String(o.availability).split("/").pop().slice(0, 30) : null,
         image: img ? String(img).slice(0, 500) : null, description: String(found.description || "").replace(/<[^>]*>/g, " ").slice(0, 1200), specs: specs,
-        url: location.href.split("#")[0]
+        url: location.href.split("#")[0], pageText: productText()
       };
     } catch (e) { return null; }
   }

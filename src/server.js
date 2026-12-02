@@ -137,7 +137,7 @@ function cleanPageProduct(pp, b) {
   try { const u = new URL(String(pp.image)); if (u.protocol === "https:") image = u.href; } catch {}
   return {
     id: "page:" + url.origin + url.pathname + url.search, url: url.href, name: str(pp.name, 200), sku: str(pp.sku, 60), brand: str(pp.brand, 80),
-    category: null, description: str(pp.description, 1200) || "", image, price: Number.isFinite(price) && price > 0 ? price : null,
+    category: null, description: [str(pp.description, 1200), str(pp.pageText, 3000) && `טקסט מעמוד המוצר: ${str(pp.pageText, 3000)}`].filter(Boolean).join("\n\n"), image, price: Number.isFinite(price) && price > 0 ? price : null,
     currency: str(pp.currency, 5) || "ILS", availability: str(pp.availability, 30), specs, available: true,
   };
 }
