@@ -19,6 +19,7 @@ import { crawlClient, CRAWLER_VERSION } from "./crawler.js";
 import { chat, hasClaude } from "./chat.js";
 import { runHealth, latestHealth, checkBusiness } from "./health.js";
 import { execFileSync } from "node:child_process";
+import { Worker } from "node:worker_threads";
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
@@ -364,10 +365,32 @@ app.use((err, req, res, next) => { console.error(err); C.logEvent("error", "serv
 
 // ---------------- crawling + daily jobs ----------------
 const running = new Set();
+// The crawl runs in a worker thread; the catalog it builds is saved here (keeps the store's cache in sync).
+function crawlInWorker(id) {
+  const client = S.getClient(id);
+  if (!client) return Promise.reject(new Error(`Unknown client: ${id}`));
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL("./crawl-worker.js", import.meta.url), { workerData: { clientId: id, client, prev: S.loadCatalog(id) || null }, resourceLimits: { maxOldGenerationSizeMb: 200 } });
+    let result = null, failure = null, saving = Promise.resolve();
+    w.on("message", (msg) => {
+      if (msg.type === "log") console.log(msg.m);
+      else if (msg.type === "catalog") saving = S.saveCatalog(msg.catalog);
+      else if (msg.type === "done") result = msg.r;
+      else if (msg.type === "error") failure = new Error(msg.message);
+    });
+    w.on("error", (e) => { failure = failure || e; });
+    w.on("exit", async (code) => {
+      await saving.catch((e) => { failure = failure || e; });
+      if (failure) reject(failure);
+      else if (result) resolve(result);
+      else reject(new Error(`crawl worker exited (${code})`));
+    });
+  });
+}
 async function crawlSafe(id) {
   if (running.has(id)) return;
   running.add(id);
-  try { const r = await crawlClient(id); await C.logEvent("info", "crawl", `נסרק: ${r.products} מוצרים, ${r.infoPages} דפי מידע, ${r.changes.length} שינויים`, id); }
+  try { const r = await crawlInWorker(id); await C.logEvent("info", "crawl", `נסרק: ${r.products} מוצרים, ${r.infoPages} דפי מידע, ${r.changes.length} שינויים`, id); }
   catch (e) { await C.logEvent("error", "crawl", e.message, id); }
   finally { running.delete(id); }
 }

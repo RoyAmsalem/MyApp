@@ -326,8 +326,10 @@ async function crawlShopify(base, maxProducts, log, clientId) {
   return all.slice(0, maxProducts).map((sp) => shopifyProduct(sp, base.origin));
 }
 
-export async function crawlClient(clientId, { log = console.log } = {}) {
-  const client = getClient(clientId);
+// client / prev / save can be injected so the crawl runs in a worker thread (see crawl-worker.js).
+export async function crawlClient(clientId, { log = console.log, client: given, prev: givenPrev, save = saveCatalog } = {}) {
+  const client = given || getClient(clientId);
+  const previous = () => (givenPrev !== undefined ? givenPrev : loadCatalog(clientId));
   if (!client) throw new Error(`Unknown client: ${clientId}`);
   const maxPages = client.maxPages || 2000;
   const base = new URL(client.baseUrl);
@@ -413,12 +415,12 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
   }
 
   // A failed crawl (site down, blocked) must not mark the whole catalog as removed.
-  if (pagesFetched === 0 || (products.size === 0 && loadCatalog(clientId)?.products?.length)) {
+  if (pagesFetched === 0 || (products.size === 0 && previous()?.products?.length)) {
     throw new Error(`crawl of ${client.baseUrl} returned no products; keeping previous catalog`);
   }
 
   // Merge with previous crawl: keep history, detect changes.
-  const prev = loadCatalog(clientId);
+  const prev = previous();
   const prevById = new Map((prev?.products || []).map((p) => [p.id, p]));
   const prevByUrl = new Map((prev?.products || []).map((p) => [String(p.url).toLowerCase().replace(/\/$/, ""), p]));
   const newUrls = new Set([...products.values()].map((p) => String(p.url).toLowerCase().replace(/\/$/, "")));
@@ -453,7 +455,7 @@ export async function crawlClient(clientId, { log = console.log } = {}) {
     infoPages: [...infoPages.values()],
     recentChanges: [...changes, ...(prev?.recentChanges || [])].slice(0, 200),
   };
-  await saveCatalog(catalog);
+  await save(catalog);
   log(
     `[${clientId}] done: ${pagesFetched} pages, ${products.size} products, ${infoPages.size} info pages, ${changes.length} changes`
   );
