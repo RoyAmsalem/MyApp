@@ -69,6 +69,10 @@ function toast(msg, { action, onAction, img } = {}) {
 }
 
 // ---------------- routing ----------------
+// Back-office screens (agent inbox, console) register here.
+const EXTRA = {};
+let leaveExtra = null;
+export function registerView(name, render, leave) { EXTRA[name] = { render, leave }; }
 function go(hash) {
   if (location.hash.slice(1) === hash) route(); else location.hash = hash;
 }
@@ -76,7 +80,7 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [view, ...rest] = h.split("-");
   const param = rest.join("-");
-  state.view = ["c", "p", "info"].includes(view) ? view : ["compare", "checkout", "search", "insights", "done", "wish", "deals"].includes(view) ? view : "home";
+  state.view = EXTRA[view] ? view : ["c", "p", "info"].includes(view) ? view : ["compare", "checkout", "search", "insights", "done", "wish", "deals"].includes(view) ? view : "home";
   state.param = param || null;
   closeCart();
   render();
@@ -343,6 +347,11 @@ const INSIGHTS_SAMPLE = {
 function render() {
   const main = $("#main");
   const v = state.view;
+  leaveExtra?.();
+  leaveExtra = null;
+  document.body.classList.toggle("app-mode", !!EXTRA[v]);
+  document.querySelectorAll(".mode-sw a").forEach((a) => a.classList.toggle("on", a.dataset.mode === (EXTRA[v] ? (v === "inbox" ? "inbox" : "console") : "store")));
+  if (EXTRA[v]) { EXTRA[v].render(main, state.param); leaveExtra = EXTRA[v].leave || null; renderBadges(); return; }
   main.innerHTML = v === "c" ? viewCategory() : v === "p" ? viewProduct() : v === "compare" ? viewCompare() : v === "checkout" ? viewCheckout() : v === "search" ? viewSearch() : v === "info" ? viewInfo() : v === "insights" ? viewInsights() : v === "done" ? viewDone() : v === "wish" ? viewWish() : v === "deals" ? viewDeals() : viewHome();
   const sort = $("#sort");
   if (sort) sort.value = state.sort;
@@ -485,6 +494,11 @@ export function boot() {
   document.addEventListener("change", onChange);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#cart").hidden) closeCart(); });
   window.addEventListener("hashchange", route);
+  const sw = document.createElement("nav");
+  sw.className = "mode-sw";
+  sw.setAttribute("aria-label", "מעבר בין מסכי הדמו");
+  sw.innerHTML = `<a href="#" data-mode="store">🛍️ חנות</a><a href="#inbox" data-mode="inbox">🎧 נציג<span class="cnt" id="mode-inbox-badge" hidden>0</span></a><a href="#console" data-mode="console">📊 ניהול</a>`;
+  document.body.appendChild(sw);
   setupSearch();
   setupCheckout();
   window.Store = { go, addToCart, cartSummary, openCart, context, track, toast, compareAdd: (id) => { if (!state.compare.includes(id)) { state.compare.push(id); store("compare", state.compare); renderBadges(); renderCompareTray(); } }, state };

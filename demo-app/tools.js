@@ -5,6 +5,7 @@ import { PRODUCTS, CATEGORIES, STORE, INFO_PAGES, DEMO_ORDERS, BRANDS } from "./
 import { searchProducts, searchInfo, normalize, tokenize } from "../src/search.js";
 
 export const byId = (id) => PRODUCTS.find((p) => p.id === id || p.slug === id || p.sku === String(id).toUpperCase());
+export const allProducts = () => PRODUCTS;
 export const catName = (key) => CATEGORIES.find((c) => c.key === key)?.name || key;
 
 // The shared search engine matches on name/brand/category/description/specs.
@@ -15,19 +16,19 @@ const SEARCHABLE = {
 const realOf = (sp) => byId(sp.id);
 
 const CAT_ALIASES = [
-  ["washers", /מכונ(ת|ות)\s*כביסה|מכונת\s*כביסה|כובסת|washer|washing/],
-  ["dryers", /מייבש|dryer/],
-  ["fridges", /מקרר|fridge|refrigerator/],
+  ["washers", /מכונ(ת|ות)\s*כביסה|מכונת\s*כביסה|כובסת|washer|washing|стиральн|غسال/i],
+  ["dryers", /מייבש|dryer|сушил|مجفف|نشاف/i],
+  ["fridges", /מקרר|fridge|refrigerator|холодильник|ثلاج/i],
   ["freezers", /מקפיא|freezer/],
-  ["dishwashers", /מדיח|dishwasher/],
+  ["dishwashers", /מדיח|dishwasher|посудомо|جلاية/i],
   ["ovens", /תנור|oven/],
   ["cooktops", /כיריים|אינדוקציה|cooktop|hob/],
   ["microwaves", /מיקרו|microwave/],
-  ["ac", /מזגן|מיזוג|מזגנים|\bac\b|air ?condition/],
-  ["tv", /טלוויזי|טלויזי|מסך|\btv\b|television/],
+  ["ac", /מזגן|מיזוג|מזגנים|\bac\b|air ?condition|кондиционер|مكيف|مكيّف/i],
+  ["tv", /טלוויזי|טלויזי|מסך|\btv\b|television|телевизор|тв\b|تلفزيون|شاشة/i],
   ["audio", /סאונדבר|מקרן קול|רמקול|soundbar|speaker/],
-  ["vacuums", /שואב|רובוט|vacuum/],
-  ["coffee", /קפה|espresso|coffee|קפסול/],
+  ["vacuums", /שואב|רובוט|vacuum|пылесос|مكنسة/i],
+  ["coffee", /קפה|espresso|coffee|קפסול|кофе|قهوة/i],
   ["small", /בלנדר|מעבד מזון|blender/],
 ];
 export function detectCategory(text) {

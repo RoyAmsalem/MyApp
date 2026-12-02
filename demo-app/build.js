@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 const out = process.argv[2] || path.join(HERE, "dist", "index.html");
-const MODULES = ["../src/search.js", "catalog.js", "art.js", "tools.js", "store.js", "brain.js", "assistant.js"];
+const MODULES = ["../src/search.js", "catalog.js", "art.js", "tools.js", "store.js", "brain.js", "i18n.js", "live.js", "assistant.js", "console.js"];
 
 const key = (p) => path.basename(p, ".js");
 function wrap(rel) {
@@ -24,7 +24,7 @@ function wrap(rel) {
   return `__M[${JSON.stringify(key(rel))}] = (() => {\n${src}\nreturn { ${getters} };\n})();`;
 }
 
-const js = `"use strict";\nconst __M = {};\n${MODULES.map(wrap).join("\n\n")}\n__M.store.boot();\n__M.assistant.mount();\n`;
+const js = `"use strict";\nconst __M = {};\n${MODULES.map(wrap).join("\n\n")}\n__M.console.mount();\n__M.store.boot();\n__M.assistant.mount();\n`;
 const css = fs.readFileSync(path.join(HERE, "app.css"), "utf8") + "\n" + fs.readFileSync(path.join(HERE, "assistant.css"), "utf8");
 const shell = fs.readFileSync(path.join(HERE, "shell.html"), "utf8");
 const html = shell.replace("/*CSS*/", () => css).replace("/*JS*/", () => js.replace(/<\/script/gi, "<\\/script"));
